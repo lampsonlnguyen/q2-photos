@@ -23,6 +23,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <stddef.h>
 #include "metadata.h"
 #include "qoi.h"
 
@@ -211,13 +212,15 @@ static void cache_write(uint64_t key,const uint8_t *pixels){
 /* Path identities are independent of modification time. Bounded favorites and
  * MRU are persisted atomically without touching the original images. */
 enum { MAX_FAV=1024, MAX_RECENT=128 };
-typedef struct {uint32_t magic,nfav,nrecent,sort,delay,shuffle;uint64_t fav[MAX_FAV],recent[MAX_RECENT];} State;
+typedef struct {uint32_t magic,nfav,nrecent,sort,delay,shuffle;uint64_t fav[MAX_FAV],recent[MAX_RECENT];uint32_t layout;} State;
 static State saved={.magic=0x51505331,.delay=5};
 static long long save_due;
 static int id_find(const uint64_t *ids,unsigned n,uint64_t id){for(unsigned i=0;i<n;i++)if(ids[i]==id)return (int)i;return -1;}
 static void state_load(void){
  FILE *f=fopen(state_path,"rb");State *tmp=malloc(sizeof *tmp);
- if(f&&tmp&&fread(tmp,1,sizeof *tmp,f)==sizeof *tmp&&tmp->magic==saved.magic&&tmp->nfav<=MAX_FAV&&tmp->nrecent<=MAX_RECENT&&tmp->sort<4&&tmp->delay>=3&&tmp->delay<=60&&tmp->shuffle<=1)saved=*tmp;
+ size_t n=f&&tmp?fread(tmp,1,sizeof *tmp,f):0;
+ if(n==offsetof(State,layout))tmp->layout=0;
+ if(tmp&&(n==sizeof *tmp||n==offsetof(State,layout))&&tmp->layout<=1&&tmp->magic==saved.magic&&tmp->nfav<=MAX_FAV&&tmp->nrecent<=MAX_RECENT&&tmp->sort<4&&tmp->delay>=3&&tmp->delay<=60&&tmp->shuffle<=1)saved=*tmp;
  if(f)fclose(f);free(tmp);
 }
 static int state_save(void){
@@ -452,6 +455,10 @@ static void image(const uint8_t *p,int sw,int sh,int x,int y,int w,int h,int fac
   const uint8_t *q=p+3*((size_t)sy*sw+sx);pixel(x+i,y+j,(uint32_t)q[0]<<16|(uint32_t)q[1]<<8|q[2]);
  }
 }
+/* The built-in firmware Photos geometry (patch/offsets.inc) and scroll rule
+ * (patch/photos.c to_tiles). Keep the existing bounded RGB preview cache. */
+enum { PH_GRID_X=1, PH_TILE_W=93, PH_TILE_H=80, PH_THUMB_W=85, PH_THUMB_H=72 };
+static int grid_top(void){return 30;}
 static const char *menu_items[]={"All Photos","Albums","Favorites","Recently Viewed","Slideshow","Settings","Exit"};
 static const char *option_items[]={"Resume","Slideshow","Favorite","Zoom","Rotate","Photo Info","Pause Animation"};
 static const char *sort_names[]={"Name A-Z","Newest First","Largest First","Name Z-A"};
@@ -478,6 +485,47 @@ static void draw_view_image(void){
 static void list_row(int y,const char *text,int chosen){
  rect(7,y,W-14,40,chosen?accent:(light?0xe1e4e9:0x252932));
  label(16,y+7,text,chosen?0xffffff:fg,2);
+}
+static void heart_badge(int x,int y){
+ rect(x-8,y-8,16,16,0x171717);
+ for(int j=0;j<10;j++)for(int i=0;i<12;i++){
+  int a=i-3,b=i-8,k=j-3;
+  if(a*a+k*k<=10||b*b+k*k<=10||(j>=3&&abs(2*i-11)<=2*(9-j)))pixel(x-6+i,y-5+j,0xffffff);
+ }
+}
+static void grid_tile(int i,int x,int y){
+ int slot=i-first;
+ if(i==selected)rect(x,y,PH_TILE_W,PH_TILE_H,accent);
+ rect(x+4,y+4,PH_THUMB_W,PH_THUMB_H,0x333333);
+ if(tile_state[slot]==1)image(thumbs[slot],TW,TH,x+4,y+4,PH_THUMB_W,PH_THUMB_H,1);
+ if(id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(x+77,y+15);
+}
+static uint32_t shade(uint32_t c,unsigned percent){
+ return ((((c>>16)&255)*percent/100)<<16)|((((c>>8)&255)*percent/100)<<8)|((c&255)*percent/100);
+}
+/* Seven-cover perspective shelf, painted far to near with integer math.
+ * References coverflow_render.c; independent of private widget/3D ABI.
+ * Existing thumbnail buffers only; no new full-sized image allocations. */
+static void flow_cover(int i,int distance){
+ if(i<first||i>=hi||i>=first+SLOTS)return;
+ int d=abs(distance),side=distance<0?-1:1,slot=i-first;
+ int w=d?58-d*5:172,h=d?154-d*19:150;
+ int center=187+(d?side*(102+(d-1)*35):0),x0=center-w/2;
+ for(int x=0;x<w;x++){
+  int taper=d?(side>0?x:w-1-x)*25/w:0,hh=h-taper,y0=143-hh/2;
+  for(int y=0;y<hh;y++){
+   uint32_t c=0x333333;
+   if(tile_state[slot]==1){const uint8_t *p=thumbs[slot]+3*((size_t)(y*TH/hh)*TW+x*TW/w);c=(uint32_t)p[0]<<16|(uint32_t)p[1]<<8|p[2];}
+   if(d)c=shade(c,100-d*11);
+   pixel(x0+x,y0+y,c);
+   if(y%3==0){int ry=143+h/2+4+(hh-1-y)/3;if(ry<250)pixel(x0+x,ry,shade(c,(unsigned)y*32/hh));}
+  }
+ }
+ if(!d&&id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(center+w/2-12,143-h/2+12);
+}
+static void flow_gallery(void){
+ for(int d=3;d>=1;d--){flow_cover(selected-d,-d);flow_cover(selected+d,d);}
+ flow_cover(selected,0);
 }
 static void render(void){
  char text[160];rect(0,0,W,H,screen==VIEW?0:bg);
@@ -507,7 +555,8 @@ static void render(void){
    snprintf(text,sizeof text,"Sort: %s",sort_names[saved.sort]);list_row(42,text,setting_choice==0);
    snprintf(text,sizeof text,"Slideshow: %u sec",saved.delay);list_row(84,text,setting_choice==1);
    snprintf(text,sizeof text,"Shuffle: %s",saved.shuffle?"On":"Off");list_row(126,text,setting_choice==2);
-   list_row(168,"Back",setting_choice==3);
+   snprintf(text,sizeof text,"Gallery: %s",saved.layout?"Cover Flow":"Grid");list_row(168,text,setting_choice==3);
+   list_row(210,"Back",setting_choice==4);
   }
   return;
  }
@@ -537,17 +586,28 @@ static void render(void){
   return;
  }
  snprintf(text,sizeof text,"%d / %d%s",selected-lo+1,hi-lo,truncated?"+":"");status_header(text);
- for(int i=0;i<SLOTS&&first+i<hi;i++){
-  int x=5+(i%COLS)*93,y=36+(i/COLS)*81;
-  rect(x-2,y-2,TW+4,TH+4,first+i==selected?accent:bg);rect(x,y,TW,TH,0x333740);
-  if(tile_state[i]==1)image(thumbs[i],TW,TH,x,y,TW,TH,1);
-  else label(x+6,y+32,tile_state[i]<0?"ERROR":"...",0xffffff,1);
- }
- rect(0,282,W,38,bg);label(8,283,basename_of(at(selected)->path),fg,1);label(8,301,"Centre: Open  /  Return: Back",fg,1);
+ if(saved.layout)flow_gallery();
+ else for(int i=0;i<SLOTS&&first+i<hi;i++)grid_tile(first+i,PH_GRID_X+(i%COLS)*PH_TILE_W,grid_top()+(i/COLS)*PH_TILE_H);
+ rect(0,274,W,46,bg);label_clip(12,278,basename_of(at(selected)->path),fg,2,W-12);
+ label(12,302,saved.layout?"Cover Flow - Hold Centre: Grid":"Grid - Hold Centre: Cover Flow",fg,1);
 }
 static void reset_view(void){cancel_job();animation_stop();anim_disabled=anim_finished=anim_retries=0;view_state=0;zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();}
 static int wrap(int x,int n){if(n<=0)return 0;x%=n;return x<0?x+n:x;}
-static int grid_page(void){return lo+((selected-lo)/SLOTS)*SLOTS;}
+static int grid_page(void){
+ if(saved.layout){int p=selected-3;if(p<lo)p=lo;if(p>hi-SLOTS)p=hi-SLOTS;return p<lo?lo:p;}
+ int p=lo+((first-lo)/COLS)*COLS;
+ if(selected<p)p=lo+((selected-lo)/COLS)*COLS;
+ else if(selected>=p+SLOTS)p=lo+((selected-lo)/COLS)*COLS-(ROWS-1)*COLS;
+ return p<lo?lo:p;
+}
+static void sync_grid(void){
+ int p=grid_page(),old=first;if(p==old)return;cancel_job();
+ signed char states[SLOTS];memcpy(states,tile_state,sizeof states);memset(tile_state,0,sizeof tile_state);
+ if(p>old){for(int i=0;i<SLOTS;i++){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];}}}
+ else {for(int i=SLOTS-1;i>=0;i--){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];}}}
+ first=p;
+}
+static void switch_layout(void){saved.layout=!saved.layout;sync_grid();save_due=now_ms()+1500;}
 static void enter_grid(int a,int b,int album,int mode){
  cancel_job();lo=0;hi=build_order(a,b,mode);selected=first=0;from_album=album;screen=GRID;view=0;
  memset(tile_state,0,sizeof tile_state);
@@ -582,6 +642,7 @@ static void choose(void){
   if(setting_choice==0)saved.sort=(saved.sort+1)%4;
   else if(setting_choice==1){const unsigned secs[]={3,5,10,15,30,60};unsigned i=0;while(i<5&&secs[i]!=saved.delay)i++;saved.delay=secs[(i+1)%6];}
   else if(setting_choice==2)saved.shuffle=!saved.shuffle;
+  else if(setting_choice==3)saved.layout=!saved.layout;
   else {screen=MENU;return;}
   (void)state_save();
  }
@@ -590,7 +651,7 @@ static void move_selection(int delta){
  if(!delta)return;
  if(screen==MENU){menu_choice=wrap(menu_choice+delta,7);if(menu_choice<menu_top)menu_top=menu_choice;if(menu_choice>=menu_top+6)menu_top=menu_choice-5;return;}
  if(screen==OPTIONS){option_choice=wrap(option_choice+delta,7);if(option_choice<option_top)option_top=option_choice;if(option_choice>=option_top+6)option_top=option_choice-5;return;}
- if(screen==SETTINGS){setting_choice=wrap(setting_choice+delta,4);return;}
+ if(screen==SETTINGS){setting_choice=wrap(setting_choice+delta,5);return;}
  if(screen==DETAILS)return;
  if(screen==ALBUMS){
   album_choice=wrap(album_choice+delta,album_count);
@@ -603,15 +664,14 @@ static void move_selection(int delta){
  if(next==selected)return;
  selected=next;
  if(view){reset_view();return;}
- int page=grid_page();
- if(first!=page){cancel_job();first=page;memset(tile_state,0,sizeof tile_state);}
+ sync_grid();
 }
 static void open_view(void){if(hi<=lo)return;screen=VIEW;view=1;info=1;reset_view();}
 static void back(void){
  if(scanning){stopping=1;return;}
  if(screen==DETAILS||screen==OPTIONS){screen=VIEW;next_slide=now_ms()+slide_delay();return;}
  if(screen==SETTINGS){screen=MENU;return;}
- if(view){cancel_job();animation_stop();screen=GRID;view=slideshow=zoom=zoom_ready=0;free(zoomshot);zoomshot=NULL;int page=grid_page();if(first!=page){first=page;memset(tile_state,0,sizeof tile_state);}}
+ if(view){cancel_job();animation_stop();screen=GRID;view=slideshow=zoom=zoom_ready=0;free(zoomshot);zoomshot=NULL;sync_grid();}
  else if(screen==GRID){cancel_job();screen=from_album?ALBUMS:MENU;}
  else if(screen==ALBUMS)screen=MENU;
  else stopping=1;
@@ -624,7 +684,7 @@ static void input(const char *m){
   if(v==218&&kind=='u'){long long held=centre_down<0?0:now_ms()-centre_down;centre_down=-1;
    if(scanning){}else if(screen==MENU||screen==ALBUMS||screen==OPTIONS||screen==SETTINGS)choose();
    else if(screen==DETAILS)back();
-   else if(!view)open_view();else if(held>=600){screen=OPTIONS;option_choice=option_top=0;cancel_job();animation_stop();}else info=!info;}
+   else if(!view){if(held>=600&&screen==GRID&&hi>lo)switch_layout();else open_view();}else if(held>=600){screen=OPTIONS;option_choice=option_top=0;cancel_job();animation_stop();}else info=!info;}
   if(v==170&&kind=='u')back();
   return;
  }
@@ -633,7 +693,7 @@ static void input(const char *m){
  else if(kind=='u'&&touch_x>=0){
   int dx=x-touch_x,dy=y-touch_y;
   if(scanning){touch_x=-1;return;}
-  if(screen==OPTIONS||screen==SETTINGS){if(abs(dx)<20&&abs(dy)<20&&y>=42&&y<294){int i=(y-42)/42;if(screen==OPTIONS&&i<6&&option_top+i<7){option_choice=option_top+i;choose();}else if(screen==SETTINGS&&i<4){setting_choice=i;choose();}}}
+  if(screen==OPTIONS||screen==SETTINGS){if(abs(dx)<20&&abs(dy)<20&&y>=42&&y<294){int i=(y-42)/42;if(screen==OPTIONS&&i<6&&option_top+i<7){option_choice=option_top+i;choose();}else if(screen==SETTINGS&&i<5){setting_choice=i;choose();}}}
   else if(screen==DETAILS)back();
   else if(screen==MENU||screen==ALBUMS){
    if(abs(dy)>45)move_selection(dy<0?3:-3);
@@ -642,9 +702,14 @@ static void input(const char *m){
    if(zoom&&(abs(dx)>15||abs(dy)>15)){pan_x+=dx;pan_y+=dy;}
    else if(abs(dx)>40&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
    else if(abs(dy)<20&&abs(dx)<20){if(y<65)change_zoom();else info=!info;}
-  }else if(abs(dy)>45)move_selection(dy<0?SLOTS:-SLOTS);
-  else if(abs(dx)<20&&abs(dy)<20&&y>=36&&y<279){
-   int i=first+((y-36)/81)*COLS+(x/93);if(i<hi){selected=i;open_view();}
+  }else if(saved.layout){
+   if(abs(dx)>35&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
+   else if(abs(dx)<20&&abs(dy)<20&&y>=grid_top()&&y<274&&hi>lo){
+    if(x<102)move_selection(-1);else if(x>272)move_selection(1);else open_view();
+   }
+  }else if(abs(dy)>45)move_selection(dy<0?COLS:-COLS);
+  else if(abs(dx)<20&&abs(dy)<20&&y>=grid_top()&&y<grid_top()+ROWS*PH_TILE_H&&x>=PH_GRID_X&&x<PH_GRID_X+COLS*PH_TILE_W){
+   int i=first+((y-grid_top())/PH_TILE_H)*COLS+((x-PH_GRID_X)/PH_TILE_W);if(i<hi){selected=i;open_view();}
   }
   touch_x=-1;
  }

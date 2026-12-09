@@ -1,0 +1,5 @@
+# Gallery renderer reference
+
+Grid: upstream DiamondBond/q2-pod at 3acc33ab646b7c548e9ac0e70a937ccc55f70756, patch/photos.c (to_grid, to_tiles, photos_paint), patch/offsets.inc (PH_COLS, PH_TILE_W/H, PH_THUMB_W/H). Four columns, 93x80 tiles, 85x72 previews, 1px starting x. Match row-based scroll-to-selection and return from viewer. Preserve existing RGB thumbnail cache and retain overlapping rows. Do not access the firmware's private AWTK widget functions from the card executable.
+
+Cover Flow: independent integer perspective shelf inspired by patch/coverflow_render.c. Seven positions, bounded existing preview buffers, tap sides or swipe, centre to open. Hold Centre in gallery switches modes, persisted in settings with compatibility for prior favorites/history files. Not the firmware's animated 3D renderer.

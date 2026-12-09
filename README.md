@@ -8,9 +8,9 @@ Host build tools: clang, lld, cmake, git, MIPS cross C++ headers/compiler, Pytho
 
 ## Initial features
 
-Recursive SD-card scan of visible folders, with a 20,000-photo / 4 MiB path budget; no symlinks, hidden files, or system cache folders. Folder albums, all-photos, favorites and recently-viewed browser, 12 lazy thumbnails in a 4x3 grid, full-screen viewing, filename and count, two-times higher-resolution decode with pan and rotation, configurable 3–60 second slideshow and optional shuffle. Original photos remain untouched. Only one decoder process, 20-second timeout, 96 MiB child virtual-address limit on device, a fixed-size (~9.8 MiB maximum) persistent thumbnail cache, validated by source path/size/timestamp and payload checksum. Music is not claimed by the app.
+Recursive SD-card scan of visible folders, with a 20,000-photo / 4 MiB path budget; no symlinks, hidden files, or system cache folders. Folder albums, all-photos, favorites and recently-viewed browser, 12 lazy thumbnails in a firmware-style 4x3 grid, optional Cover Flow, full-screen viewing, filename and count, two-times higher-resolution decode with pan and rotation, configurable 3–60 second slideshow and optional shuffle. Original photos remain untouched. Only one decoder process, 20-second timeout, 96 MiB child virtual-address limit on device, a fixed-size (~9.8 MiB maximum) persistent thumbnail cache, validated by source path/size/timestamp and payload checksum. Music is not claimed by the app.
 
-The home menu offers All Photos, Albums, Favorites, Recently Viewed, Slideshow, Settings and Exit. Wheel: move selection or photo. Centre: open/toggle information. Hold Centre in viewer: photo options (favorite, slideshow, zoom, rotate, info). Return: grid/exit. Touch: select thumbnail, swipe, tap upper viewer area for zoom, tap elsewhere for info.
+The home menu offers All Photos, Albums, Favorites, Recently Viewed, Slideshow, Settings and Exit. Wheel: move selection or photo. Centre: open/toggle information. Hold Centre in gallery: switch Grid/Cover Flow. Hold Centre in viewer: photo options (favorite, slideshow, zoom, rotate, info). Return: grid/exit. Touch: select thumbnail, swipe, tap upper viewer area for zoom, tap elsewhere for info.
 
 ## Format support
 
