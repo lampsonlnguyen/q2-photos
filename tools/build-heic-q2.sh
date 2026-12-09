@@ -21,7 +21,10 @@ for l in libc.so.6 libgcc_s.so.1 libstdc++.so.6 libpthread.so.0 libm.so.6 libdl.
 gccver=$(mipsel-linux-gnu-g++ -dumpversion)
 cpp="/usr/mipsel-linux-gnu/include/c++/$gccver"
 test -d "$cpp"
-flags="--target=mipsel-linux-gnu --sysroot=$sysroot -march=mips32r2 -mabi=32 -mfp64 -mnan=2008 -mabs=2008 -mabicalls -fPIC -ffunction-sections -fdata-sections -D_GLIBCXX_USE_CXX11_ABI=0 -isystem $sysroot/usr/include/mipsel-linux-gnu"
+mkdir -p "$work/headers/gnu"
+cp /usr/mipsel-linux-gnu/include/gnu/stubs-o32_hard.h "$work/headers/gnu/stubs-o32_hard_2008.h"
+# Use a single coherent set of cross libc headers, as q2-books does.
+flags="--target=mipsel-linux-gnu -march=mips32r2 -mabi=32 -mfp64 -mnan=2008 -mabs=2008 -mabicalls -fPIC -ffunction-sections -fdata-sections -D_GLIBCXX_USE_CXX11_ABI=0 -isystem $work/headers -isystem /usr/mipsel-linux-gnu/include"
 cppflags="$flags -isystem $cpp -isystem $cpp/mipsel-linux-gnu -isystem $cpp/backward"
 cm=( -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=mipsel -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$cppflags" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=MinSizeRel "-DCMAKE_INSTALL_PREFIX=$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DTHREADS_PREFER_PTHREAD_FLAG=ON )
 cmake -S "$work/de265" -B "$work/de265-build" "${cm[@]}" -DENABLE_SDL=OFF -DENABLE_SIMD=OFF -DENABLE_DECODER=OFF -DENABLE_ENCODER=OFF
