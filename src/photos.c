@@ -121,8 +121,8 @@ static int start_job(const char *path,int index,int w,int h){
 #else
   const char *ff="/usr/bin/ffmpeg";
 #endif
-  if(fmt)execl(ff,ff,"-nostdin","-v","error","-y","-threads","1","-filter_threads","1","-f","rawvideo","-pixel_format",fmt,"-video_size",size,"-i",path,"-an","-sn","-dn","-frames:v","1","-vf",filter,"-f","rawvideo","-pix_fmt","rgb24",temp,(char*)NULL);
-  else execl(ff,ff,"-nostdin","-v","error","-y","-threads","1","-filter_threads","1","-i",path,"-an","-sn","-dn","-frames:v","1","-vf",filter,"-f","rawvideo","-pix_fmt","rgb24",temp,(char*)NULL);
+  if(fmt)execl(ff,ff,"-nostdin","-v","error","-y","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-f","rawvideo","-pixel_format",fmt,"-video_size",size,"-i",path,"-an","-sn","-dn","-frames:v","1","-vf",filter,"-f","rawvideo","-pix_fmt","rgb24","-threads","1",temp,(char*)NULL);
+  else execl(ff,ff,"-nostdin","-v","error","-y","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-i",path,"-an","-sn","-dn","-frames:v","1","-vf",filter,"-f","rawvideo","-pix_fmt","rgb24","-threads","1",temp,(char*)NULL);
   _exit(127);
  }
  job.pid=pid;job.index=index;job.w=w;job.h=h;job.deadline=now_ms()+20000;strcpy(job.temp,temp);return 1;
@@ -240,7 +240,7 @@ static int update_decode(void){
   return 1;
  }
  if(view){if(!view_state&&!start_job(photos[selected].path,selected,W,H)){view_state=-1;return 1;}}
- else for(int k=0;k<SLOTS&&first+k<count;k++){
+ else for(int k=0;k<SLOTS;k++){
   int i=(selected-first+k)%SLOTS;if(first+i>=count||tile_state[i])continue;
   if(!start_job(photos[first+i].path,first+i,TW,TH)){tile_state[i]=-1;return 1;}break;
  }
