@@ -1,3 +1,23 @@
 # Q2 Photos
 
-Native C photo viewer for Shanling Q2 Pod. Implementation is in development; no stable release yet.
+Experimental native C gallery for Shanling Q2 Pod. No Go, Java, SDL, or bundled FFmpeg. The main app uses the firmware's existing /usr/bin/ffmpeg, one isolated decoding child at a time.
+
+## Installation
+
+Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The app folder is .qphotos (not .photos, which belongs to firmware caching). Open Photos in the Library. This is a development build until hardware validation.
+
+## Initial features
+
+Recursive SD-card scan of visible folders, with a 20,000-photo / 4 MiB path budget; no symlinks, hidden files, or system cache folders. Sorted paths, 12 lazy thumbnails in a 4x3 grid, full-screen viewing, filename and count, two-times digital zoom, 5-second slideshow. Original photos remain untouched. Only one decoder process, 20-second timeout, 96 MiB child virtual-address limit on device, no disk cache beyond transient /tmp files. Music is not claimed by the app.
+
+Wheel: move selection or photo. Centre: open/toggle information. Hold Centre in viewer: toggle slideshow. Return: grid/exit. Touch: select thumbnail, swipe, tap upper viewer area for zoom, tap elsewhere for info.
+
+## Format support
+
+JPEG/JPG/JFIF, PNG, GIF, WebP, BMP, TIFF, ICO, PPM/PGM/PBM, TGA and QOI are recognized. Actual decoding depends on firmware FFmpeg; GIF and animated WebP currently show a still frame. No promise of QOI on FFmpeg 4.2. HEIC/HEIF/HIF/AVIF are indexed; the optional libheif helper decodes only the primary still image (including multi-image HEIF). No Live Photo video. Without that helper, the viewer tries stock FFmpeg, which may fail on modern HEIC. The default package does not include libheif: build and install the helper with compatible MIPS NaN2008 libheif and codec libraries (`make heif-q2 HEIF_CFLAGS=... HEIF_LIBS=...`); deploy the helper and its required runtime libraries separately. Host helper: `make build/heif-first-host` and set QPHOTOS_HEIF_HELPER to its absolute path when testing. HEIC hardware compatibility is not yet verified.
+
+RGB565/RG565 (little-endian), RGB565BE, RGB8888/RGBX8888 (RGBX byte order), RGBA8888/RG8888 (RGBA byte order), BGRA8888 and RGB888/RGB24 use raw dimensions from the filename (`photo_375x320.rgb565`) or a sidecar `photo.rgb565.size` containing `375 320`. Exact byte length required; dimensions are not guessed.
+
+## Tests and remaining work
+
+`make check` runs host scanning and format smoke tests. `make` builds the Q2 card ZIP. The first implementation has no persistent thumbnails, album grouping, animated playback, true source-resolution zoom/pan, multilingual font, EXIF information panel, or full Q2 theme integration. Scan runs at startup before interaction. Next: validate hardware, provision HEIC decoder, add asynchronous scan, albums and cache, animation, native theme integration, and measure RAM/CPU. See docs/research.md.

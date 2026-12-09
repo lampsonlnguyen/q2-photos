@@ -1,0 +1,37 @@
+Q2_CC ?= clang
+Q2_LD ?= ld.lld
+SYSROOT ?= $(HOME)/.cache/q2/sysroot
+CARD = dist/.qphotos
+Q2_FLAGS = --target=mipsel-linux-gnu --sysroot=$(SYSROOT) -isystem $(SYSROOT)/usr/include/mipsel-linux-gnu -march=mips32r2 -mabi=32 -mfp64 -mnan=2008 -mabs=2008 -Oz -std=gnu11 -Wall -Wextra
+Q2_LINK = -m elf32ltsmip -e __start --dynamic-linker /lib/ld-linux-mipsn8.so.1 --image-base=0x400000 -z noexecstack --hash-style=sysv --build-id=none -s
+LIBS = $(SYSROOT)/lib/libc.so.6 $(SYSROOT)/lib/libgcc_s.so.1 $(SYSROOT)/lib/ld-linux-mipsn8.so.1
+all: dist/q2-photos.zip
+build/%.o: src/%.c
+	mkdir -p build
+	$(Q2_CC) $(Q2_FLAGS) -c $< -o $@
+$(CARD)/q2-qphotos: build/photos.o build/crt-q2.o
+	mkdir -p $(CARD)
+	$(Q2_LD) $(Q2_LINK) -o $@ $^ $(LIBS)
+$(CARD)/q2app: q2app
+	mkdir -p $(CARD)
+	cp $< $@
+dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app
+	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app
+build/photos-host: src/photos.c
+	mkdir -p build
+	$(CC) -DHOST -O2 -std=gnu11 -Wall -Wextra -o $@ $<
+build/heif-first-host: src/heif-first.c
+	mkdir -p build
+	$(CC) -O2 -Wall -Wextra -o $@ $< $$(pkg-config --cflags --libs libheif)
+# Optional Q2 helper: point these at a compatible MIPS NaN2008 libheif and dependencies.
+build/heif-first.o: src/heif-first.c
+	mkdir -p build
+	$(Q2_CC) $(HEIF_CFLAGS) -c $< -o $@
+heif-q2: build/heif-first.o build/crt-q2.o
+	mkdir -p $(CARD)
+	$(Q2_LD) $(Q2_LINK) -o $(CARD)/heif-first $^ $(HEIF_LIBS) $(LIBS)
+check: build/photos-host
+	python3 tests/smoke.py
+clean:
+	rm -rf build dist
+.PHONY: all check clean heif-q2

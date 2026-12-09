@@ -1,0 +1,40 @@
+name: Photos checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc make ffmpeg libheif-dev
+      - run: make check && make build/heif-first-host
+  q2:
+    runs-on: ubuntu-24.04
+    env:
+      Q2_SYSROOT_URL: ${{ vars.Q2_SYSROOT_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang lld make zip unzip file squashfs-tools curl
+      - name: Prepare Q2 sysroot
+        run: |
+          if [ -n "$Q2_SYSROOT_URL" ]; then
+            mkdir -p "$HOME/.cache/q2/sysroot"
+            curl -fL "$Q2_SYSROOT_URL" | tar -xz -C "$HOME/.cache/q2/sysroot"
+          else
+            sh tools/sysroot.sh
+          fi
+      - run: make
+      - run: |
+          unzip -t dist/q2-photos.zip
+          file dist/.qphotos/q2-qphotos | grep -E 'ELF 32-bit LSB.*MIPS'
+          ls -lh dist/.qphotos/q2-qphotos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: q2-photos-development
+          path: dist/q2-photos.zip
+          if-no-files-found: error
