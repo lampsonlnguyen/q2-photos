@@ -288,7 +288,7 @@ static int start_job(const char *path,int index,int w,int h){
   snprintf(ww,sizeof ww,"%d",w);snprintf(hh,sizeof hh,"%d",h);
   snprintf(filter,sizeof filter,"%sscale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1",jpeg?orient[md.orientation]:"",w,h,w,h);
   if(eq(ext(path),"webp")&&access(webp_helper(),X_OK)==0)execl(webp_helper(),webp_helper(),path,temp,ww,hh,(char*)NULL);
-  if(is_heif(path)){
+  if(is_heif(path)&&!eq(ext(path),"avif")){
 #ifdef HOST
    const char *helper=getenv("QPHOTOS_HEIF_HELPER");if(!helper)helper=HEIF_HELPER;
 #else

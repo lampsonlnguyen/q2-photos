@@ -17,9 +17,18 @@ e28bac8637e98d78045f0fd05613ed2ab298fb1aa6387633b6d609119774d590 g/glibc/libc6-d
 5f6ca1c34bb326b38fa44838b1ed051c33a2591bf7bfa26276e54fc85c00427c l/linux/linux-libc-dev_4.19.249-2_mipsel.deb
 PACKAGES
 cp "$out/usr/include/mipsel-linux-gnu/gnu/stubs-o32_hard.h" "$out/usr/include/mipsel-linux-gnu/gnu/stubs-o32_hard_2008.h"
-unsquashfs -q -n -d "$tmp/root" "$tmp/rootfs.squashfs" lib usr/lib >/dev/null
-for lib in ld-linux-mipsn8.so.1 libc.so.6 libgcc_s.so.1 libm.so.6; do
+if [ -n "${Q2_TEST_ROOT:-}" ]; then
+    unsquashfs -q -n -d "$tmp/root" "$tmp/rootfs.squashfs" lib usr/lib usr/bin/ffmpeg >/dev/null
+else
+    unsquashfs -q -n -d "$tmp/root" "$tmp/rootfs.squashfs" lib usr/lib >/dev/null
+fi
+for lib in ld-linux-mipsn8.so.1 libc.so.6 libgcc_s.so.1 libstdc++.so.6 libpthread.so.0 libm.so.6 libdl.so.2 librt.so.1; do
  if [ -f "$tmp/root/lib/$lib" ]; then cp -L "$tmp/root/lib/$lib" "$out/lib/$lib"
  elif [ -f "$tmp/root/usr/lib/$lib" ]; then cp -L "$tmp/root/usr/lib/$lib" "$out/lib/$lib"
  else echo "Missing runtime $lib" >&2; exit 1; fi
 done
+
+if [ -n "${Q2_TEST_ROOT:-}" ]; then
+    mkdir -p "$Q2_TEST_ROOT"
+    cp -a "$tmp/root/." "$Q2_TEST_ROOT/"
+fi

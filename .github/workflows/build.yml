@@ -16,23 +16,20 @@ jobs:
   q2:
     runs-on: ubuntu-24.04
     env:
-      Q2_SYSROOT_URL: ${{ vars.Q2_SYSROOT_URL }}
+      Q2_TEST_ROOT: ${{ github.workspace }}/build/firmware-test
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y clang lld make zip unzip file squashfs-tools curl python3 cmake git python3-pil fonts-dejavu-core
-      - name: Prepare Q2 sysroot
-        run: |
-          if [ -n "$Q2_SYSROOT_URL" ]; then
-            mkdir -p "$HOME/.cache/q2/sysroot"
-            curl -fL "$Q2_SYSROOT_URL" | tar -xz -C "$HOME/.cache/q2/sysroot"
-          else
-            sh tools/sysroot.sh
-          fi
+      - run: sudo apt-get update && sudo apt-get install -y clang lld make zip unzip file squashfs-tools curl python3 cmake git python3-pil fonts-dejavu-core g++-mipsel-linux-gnu gcc-mipsel-linux-gnu binutils-mipsel-linux-gnu qemu-user ffmpeg libheif-examples libheif-plugin-x265 webp
+      - name: Prepare pinned Q2 firmware and sysroot
+        run: sh tools/sysroot.sh
       - run: make
+      - name: Test actual MIPS executables and firmware decoders
+        run: python3 tests/device.py
       - run: |
           unzip -t dist/q2-photos.zip
           file dist/.qphotos/q2-qphotos | grep -E 'ELF 32-bit LSB.*MIPS'
-          ls -lh dist/.qphotos/q2-qphotos dist/.qphotos/webp-decode
+          ls -lh dist/.qphotos/q2-qphotos dist/.qphotos/webp-decode dist/.qphotos/heif-first
+          file dist/.qphotos/heif-first | grep -E "ELF 32-bit LSB.*MIPS"
           file dist/.qphotos/webp-decode | grep -E "ELF 32-bit LSB.*MIPS"
           file dist/.qphotos/icon.png | grep -F "52 x 52"
           file dist/.qphotos/icon-40.png | grep -F "40 x 40"
