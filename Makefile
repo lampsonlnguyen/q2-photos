@@ -21,8 +21,10 @@ $(CARD)/art.stamp: tools/icons.py
 $(CARD)/LICENSE: LICENSE
 	mkdir -p $(CARD)
 	cp $< $@
-dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app $(CARD)/art.stamp $(CARD)/LICENSE
-	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app .qphotos/icon.png .qphotos/icon-40.png .qphotos/pane.png .qphotos/LICENSE
+$(CARD)/webp-decode: src/webp-decode.c tools/build-webp-q2.sh src/crt-q2.c
+	SYSROOT="$(SYSROOT)" bash tools/build-webp-q2.sh
+dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app $(CARD)/art.stamp $(CARD)/LICENSE $(CARD)/webp-decode
+	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app .qphotos/icon.png .qphotos/icon-40.png .qphotos/pane.png .qphotos/LICENSE .qphotos/webp-decode .qphotos/LICENSE-webp .qphotos/PATENTS-webp
 build/photos-host: src/photos.c
 	mkdir -p build
 	$(CC) -DHOST -O2 -std=gnu11 -Wall -Wextra -o $@ $<
@@ -39,10 +41,14 @@ heif-q2: build/heif-first.o build/crt-q2.o
 build/ui-test: tests/ui.c src/photos.c
 	mkdir -p build
 	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -o $@ $<
-check: build/photos-host build/ui-test
+build/webp-decode-host: src/webp-decode.c
+	mkdir -p build
+	$(CC) -O2 -Wall -Wextra -o $@ $< $(pkg-config --cflags --libs libwebpdemux libwebp)
+check: build/photos-host build/ui-test build/webp-decode-host
 	./build/ui-test
 	python3 tests/smoke.py
 	python3 tests/cache_raw.py
+	python3 tests/animation.py
 clean:
 	rm -rf build dist
 .PHONY: all check clean heif-q2
