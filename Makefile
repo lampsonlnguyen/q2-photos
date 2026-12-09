@@ -32,6 +32,7 @@ heif-q2: build/heif-first.o build/crt-q2.o
 	$(Q2_LD) $(Q2_LINK) -o $(CARD)/heif-first $^ $(HEIF_LIBS) $(LIBS)
 check: build/photos-host
 	python3 tests/smoke.py
+	python3 tests/cache_raw.py
 clean:
 	rm -rf build dist
 .PHONY: all check clean heif-q2
