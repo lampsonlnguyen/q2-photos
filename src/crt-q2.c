@@ -2,6 +2,7 @@
  * MIPS glibc startup based on Diamond Bond's Q2 Groovebox crt-q2.c
  * (GPL-2.0-or-later), derived from Rockbox.
  */
+#define _LARGEFILE64_SOURCE
 #include <stdlib.h>
 #include <sys/stat.h>
 __asm__(".set noreorder\n.globl __start\n__start:\n"
@@ -30,3 +31,13 @@ int fstatat(int fd, const char *p, struct stat *s, int flags) {
     return __fxstatat(_STAT_VER, fd, p, s, flags);
 }
 int mknod(const char *p, mode_t m, dev_t d) { return __xmknod(_MKNOD_VER, p, m, &d); }
+
+/* glibc 2.28 large-file stat ABI. */
+int __xstat64(int, const char *, struct stat64 *);
+int __fxstat64(int, int, struct stat64 *);
+int __lxstat64(int, const char *, struct stat64 *);
+int __fxstatat64(int, int, const char *, struct stat64 *, int);
+int stat64(const char *p, struct stat64 *s) { return __xstat64(_STAT_VER, p, s); }
+int fstat64(int fd, struct stat64 *s) { return __fxstat64(_STAT_VER, fd, s); }
+int lstat64(const char *p, struct stat64 *s) { return __lxstat64(_STAT_VER, p, s); }
+int fstatat64(int fd, const char *p, struct stat64 *s, int flags) { return __fxstatat64(_STAT_VER, fd, p, s, flags); }

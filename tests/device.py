@@ -28,7 +28,9 @@ with tempfile.TemporaryDirectory() as d:
     (photos/"nested").mkdir()
     (photos/"nested"/"a.png").touch()
     listing=subprocess.check_output(qemu+[str(q2/"q2-qphotos"),"--list",str(photos)],text=True,timeout=15)
-    assert str(raw) in listing and "a.png" in listing,listing
+    if str(raw) not in listing or "a.png" not in listing:
+        subprocess.run(qemu+["-strace",str(q2/"q2-qphotos"),"--list",str(photos)],timeout=15)
+        raise AssertionError(repr(listing))
     run(*qemu,q2/"q2-qphotos","--preview",raw,out)
     red(pix(out,375,320,187,160))
     red_png=d/"red.png";blue_png=d/"blue.png"
