@@ -18,7 +18,7 @@ e28bac8637e98d78045f0fd05613ed2ab298fb1aa6387633b6d609119774d590 g/glibc/libc6-d
 PACKAGES
 cp "$out/usr/include/mipsel-linux-gnu/gnu/stubs-o32_hard.h" "$out/usr/include/mipsel-linux-gnu/gnu/stubs-o32_hard_2008.h"
 unsquashfs -q -n -d "$tmp/root" "$tmp/rootfs.squashfs" lib usr/lib >/dev/null
-for lib in ld-linux-mipsn8.so.1 libc.so.6 libgcc_s.so.1; do
+for lib in ld-linux-mipsn8.so.1 libc.so.6 libgcc_s.so.1 libstdc++.so.6 libpthread.so.0 libm.so.6 libdl.so.2 librt.so.1; do
  if [ -f "$tmp/root/lib/$lib" ]; then cp -L "$tmp/root/lib/$lib" "$out/lib/$lib"
  elif [ -f "$tmp/root/usr/lib/$lib" ]; then cp -L "$tmp/root/usr/lib/$lib" "$out/lib/$lib"
  else echo "Missing runtime $lib" >&2; exit 1; fi

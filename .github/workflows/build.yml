@@ -1,7 +1,7 @@
 name: Photos checks
 on:
   push:
-    branches: [main]
+    branches: [main, heic-device-decoder]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -38,3 +38,22 @@ jobs:
           name: q2-photos-development
           path: dist/q2-photos.zip
           if-no-files-found: error
+
+  experimental-heic:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang lld cmake ninja-build g++-mipsel-linux-gnu gcc-mipsel-linux-gnu binutils-mipsel-linux-gnu squashfs-tools curl qemu-user ffmpeg libheif-examples libheif-plugin-x265
+      - run: sh tools/sysroot.sh
+      - run: bash tools/build-heic-q2.sh
+      - name: Decode HEIC under MIPS emulation
+        run: |
+          ffmpeg -v error -f lavfi -i color=c=red:s=128x64 -frames:v 1 -threads 1 build/heic-red.png
+          heif-enc -o build/heic-red.heic build/heic-red.png
+          timeout 40s qemu-mipsel -cpu P5600 -L "$HOME/.cache/q2/sysroot" dist/.qphotos/heif-first build/heic-red.heic build/heic-out.rgb 375 320
+          python3 -c 'from pathlib import Path; p=Path("build/heic-out.rgb").read_bytes(); assert len(p)==375*320*3; r,g,b=p[(160*375+187)*3:(160*375+187)*3+3]; assert r>200 and g<40 and b<40,(r,g,b)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-heic-q2-helper
+          path: dist/.qphotos/heif-first
+          include-hidden-files: true
