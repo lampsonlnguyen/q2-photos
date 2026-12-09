@@ -15,8 +15,14 @@ $(CARD)/q2-qphotos: build/photos.o build/crt-q2.o
 $(CARD)/q2app: q2app
 	mkdir -p $(CARD)
 	cp $< $@
-dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app
-	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app
+$(CARD)/art.stamp: tools/icons.py
+	python3 tools/icons.py
+	touch $@
+$(CARD)/LICENSE: LICENSE
+	mkdir -p $(CARD)
+	cp $< $@
+dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app $(CARD)/art.stamp $(CARD)/LICENSE
+	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app .qphotos/icon.png .qphotos/icon-40.png .qphotos/pane.png .qphotos/LICENSE
 build/photos-host: src/photos.c
 	mkdir -p build
 	$(CC) -DHOST -O2 -std=gnu11 -Wall -Wextra -o $@ $<
@@ -30,7 +36,11 @@ build/heif-first.o: src/heif-first.c
 heif-q2: build/heif-first.o build/crt-q2.o
 	mkdir -p $(CARD)
 	$(Q2_LD) $(Q2_LINK) -o $(CARD)/heif-first $^ $(HEIF_LIBS) $(LIBS)
-check: build/photos-host
+build/ui-test: tests/ui.c src/photos.c
+	mkdir -p build
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -o $@ $<
+check: build/photos-host build/ui-test
+	./build/ui-test
 	python3 tests/smoke.py
 	python3 tests/cache_raw.py
 clean:

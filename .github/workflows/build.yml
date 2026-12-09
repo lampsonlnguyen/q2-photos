@@ -19,7 +19,7 @@ jobs:
       Q2_SYSROOT_URL: ${{ vars.Q2_SYSROOT_URL }}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y clang lld make zip unzip file squashfs-tools curl
+      - run: sudo apt-get update && sudo apt-get install -y clang lld make zip unzip file squashfs-tools curl python3
       - name: Prepare Q2 sysroot
         run: |
           if [ -n "$Q2_SYSROOT_URL" ]; then
@@ -33,6 +33,9 @@ jobs:
           unzip -t dist/q2-photos.zip
           file dist/.qphotos/q2-qphotos | grep -E 'ELF 32-bit LSB.*MIPS'
           ls -lh dist/.qphotos/q2-qphotos
+          file dist/.qphotos/icon.png | grep -F "52 x 52"
+          file dist/.qphotos/icon-40.png | grep -F "40 x 40"
+          file dist/.qphotos/pane.png | grep -F "96 x 96"
       - uses: actions/upload-artifact@v4
         with:
           name: q2-photos-development

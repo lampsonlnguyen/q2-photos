@@ -8,9 +8,9 @@ Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysro
 
 ## Initial features
 
-Recursive SD-card scan of visible folders, with a 20,000-photo / 4 MiB path budget; no symlinks, hidden files, or system cache folders. Folder albums and all-photos browser, 12 lazy thumbnails in a 4x3 grid, full-screen viewing, filename and count, two-times digital zoom, 5-second slideshow. Original photos remain untouched. Only one decoder process, 20-second timeout, 96 MiB child virtual-address limit on device, a fixed-size (~9.8 MiB maximum) persistent thumbnail cache, validated by source path/size/timestamp and payload checksum. Music is not claimed by the app.
+Recursive SD-card scan of visible folders, with a 20,000-photo / 4 MiB path budget; no symlinks, hidden files, or system cache folders. Folder albums, all-photos, favorites and recently-viewed browser, 12 lazy thumbnails in a 4x3 grid, full-screen viewing, filename and count, two-times higher-resolution decode with pan and rotation, configurable 3–60 second slideshow and optional shuffle. Original photos remain untouched. Only one decoder process, 20-second timeout, 96 MiB child virtual-address limit on device, a fixed-size (~9.8 MiB maximum) persistent thumbnail cache, validated by source path/size/timestamp and payload checksum. Music is not claimed by the app.
 
-The home menu offers All Photos, Albums, and Exit. Wheel: move selection or photo. Centre: open/toggle information. Hold Centre in viewer: toggle slideshow. Return: grid/exit. Touch: select thumbnail, swipe, tap upper viewer area for zoom, tap elsewhere for info.
+The home menu offers All Photos, Albums, Favorites, Recently Viewed, Slideshow, Settings and Exit. Wheel: move selection or photo. Centre: open/toggle information. Hold Centre in viewer: photo options (favorite, slideshow, zoom, rotate, info). Return: grid/exit. Touch: select thumbnail, swipe, tap upper viewer area for zoom, tap elsewhere for info.
 
 ## Format support
 
@@ -20,4 +20,4 @@ RGB565/RG565 (little-endian), RGB565BE, RGB8888/RGBX8888 (RGBX byte order), RGBA
 
 ## Tests and remaining work
 
-`make check` runs host scanning and format smoke tests. `make` builds the Q2 card ZIP. The current implementation has no animated playback, true source-resolution zoom/pan, multilingual font, EXIF information panel, or full Q2 theme integration. Scan runs at startup before interaction. Next: validate hardware, provision HEIC decoder, add asynchronous scan, favorites, animation, native theme integration, and measure RAM/CPU. See docs/research.md.
+`make check` runs host scanning and format smoke tests. `make` builds the Q2 card ZIP. The current implementation has no animated playback, multilingual font, full EXIF information panel, or full Q2 theme integration. Startup scanning is cooperative and cancellable; browsing begins after indexing. Zoom decodes a bounded 750x640 preview, not the full source. Next: validate hardware, provision HEIC decoder, animation, native theme integration, and measure RAM/CPU. See docs/research.md.

@@ -15,6 +15,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -25,7 +26,8 @@
 enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_BYTES=4*1024*1024 };
 #define SOCKET_PATH "/tmp/q2-qphotos.input.sock"
 #define HEIF_HELPER "/mnt/mmc/.qphotos/heif-first"
-typedef struct {char *path;} Photo;
+typedef struct {char *path;uint64_t id;int64_t size,mtime;} Photo;
+static uint64_t hash_bytes(uint64_t h,const void *p,size_t n);
 static Photo *photos;
 static int count, capacity, truncated;
 static size_t path_bytes;
@@ -52,26 +54,38 @@ static int supported(const char *p){
  for(size_t i=0;i<sizeof formats/sizeof *formats;i++)if(eq(ext(p),formats[i]))return 1;
  return 0;
 }
-static int append(const char *p){
+static int append(const char *p,const struct stat *st){
  size_t n=strlen(p)+1;
  if(count>=MAX_FILES||path_bytes+n>MAX_PATH_BYTES){truncated=1;return 0;}
  if(count==capacity){int next=capacity?capacity*2:128;Photo *q=realloc(photos,(size_t)next*sizeof *q);if(!q){truncated=1;return 0;}photos=q;capacity=next;}
  char *copy=strdup(p);if(!copy){truncated=1;return 0;}
- photos[count++].path=copy;path_bytes+=n;return 1;
+ photos[count++]=(Photo){copy,hash_bytes(UINT64_C(14695981039346656037),p,n-1),st->st_size,st->st_mtime};path_bytes+=n;return 1;
 }
-static void scan(const char *root,int depth){
- if(depth>32||truncated||stopping)return;
- DIR *d=opendir(root);if(!d)return;
- struct dirent *e;
- while(!truncated&&!stopping&&(e=readdir(d))){
+/* Cooperative scanner: bound each UI slice and never follow symlinks. */
+typedef struct {DIR *dir;char *path;} ScanDir;
+static ScanDir stack[33];static int depth,scanning;
+static void scan_close(void){while(depth){--depth;closedir(stack[depth].dir);free(stack[depth].path);}scanning=0;}
+static int push_dir(const char *path){
+ if(depth>=33)return 0;
+ DIR *dir=opendir(path);if(!dir)return 0;
+ char *p=strdup(path);if(!p){closedir(dir);truncated=1;return 0;}
+ stack[depth++]=(ScanDir){dir,p};return 1;
+}
+static void scan_begin(const char *root){scan_close();scanning=push_dir(root);}
+static void scan_slice(void){
+ long long until=now_ms()+8;
+ for(int k=0;depth&&!truncated&&!stopping&&k<64&&now_ms()<=until;k++){
+  ScanDir *d=&stack[depth-1];struct dirent *e=readdir(d->dir);
+  if(!e){closedir(d->dir);free(d->path);depth--;continue;}
   if(e->d_name[0]=='.'||eq(e->d_name,"System Volume Information")||eq(e->d_name,"$RECYCLE.BIN"))continue;
-  char p[4096];int n=snprintf(p,sizeof p,"%s/%s",root,e->d_name);if(n<0||(size_t)n>=sizeof p)continue;
+  char p[4096];int n=snprintf(p,sizeof p,"%s/%s",d->path,e->d_name);if(n<0||(size_t)n>=sizeof p)continue;
   struct stat st;if(lstat(p,&st))continue;
-  if(S_ISDIR(st.st_mode))scan(p,depth+1);
-  else if(S_ISREG(st.st_mode)&&supported(p))append(p);
+  if(S_ISDIR(st.st_mode))push_dir(p);
+  else if(S_ISREG(st.st_mode)&&supported(p))append(p,&st);
  }
- closedir(d);
+ if(!depth||truncated||stopping)scan_close();
 }
+static void scan(const char *root,int ignored){(void)ignored;scan_begin(root);while(scanning)scan_slice();}
 static size_t parent_len(const char *p){const char *slash=strrchr(p,'/');return slash?(size_t)(slash-p):0;}
 static int compare(const void *a,const void *b){
  const char *x=((const Photo*)a)->path,*y=((const Photo*)b)->path;
@@ -149,6 +163,7 @@ end:
  * A partial write cannot publish a valid record; pixel CRC is checked. */
 enum { CACHE_SLOTS=512, CACHE_PIXELS=TW*TH*3, CACHE_HEADER=32 };
 static FILE *cache;
+static const char *state_path="/mnt/mmc/.qphotos/library-v1.bin";
 static uint64_t hash_bytes(uint64_t h,const void *p,size_t n){
  const unsigned char *b=p;while(n--){h^=*b++;h*=UINT64_C(1099511628211);}return h;
 }
@@ -183,6 +198,59 @@ static void cache_write(uint64_t key,const uint8_t *pixels){
  fseek(cache,off+CACHE_HEADER,SEEK_SET)||fwrite(pixels,1,CACHE_PIXELS,cache)!=CACHE_PIXELS||fflush(cache)||
  fseek(cache,off,SEEK_SET)||fwrite(head,1,sizeof head,cache)!=sizeof head||fflush(cache))clearerr(cache);
 }
+/* Path identities are independent of modification time. Bounded favorites and
+ * MRU are persisted atomically without touching the original images. */
+enum { MAX_FAV=1024, MAX_RECENT=128 };
+typedef struct {uint32_t magic,nfav,nrecent,sort,delay,shuffle;uint64_t fav[MAX_FAV],recent[MAX_RECENT];} State;
+static State saved={.magic=0x51505331,.delay=5};
+static int id_find(const uint64_t *ids,unsigned n,uint64_t id){for(unsigned i=0;i<n;i++)if(ids[i]==id)return (int)i;return -1;}
+static void state_load(void){
+ FILE *f=fopen(state_path,"rb");State *tmp=malloc(sizeof *tmp);
+ if(f&&tmp&&fread(tmp,1,sizeof *tmp,f)==sizeof *tmp&&tmp->magic==saved.magic&&tmp->nfav<=MAX_FAV&&tmp->nrecent<=MAX_RECENT&&tmp->sort<4&&tmp->delay>=3&&tmp->delay<=60&&tmp->shuffle<=1)saved=*tmp;
+ if(f)fclose(f);free(tmp);
+}
+static int state_save(void){
+ char tmp[4096];int n=snprintf(tmp,sizeof tmp,"%s.XXXXXX",state_path);if(n<0||n>=(int)sizeof tmp)return 0;
+ int fd=mkstemp(tmp);if(fd<0)return 0;FILE *f=fdopen(fd,"wb");
+ if(!f){close(fd);unlink(tmp);return 0;}
+ int ok=fwrite(&saved,1,sizeof saved,f)==sizeof saved&&!fflush(f)&&!fsync(fd);
+ if(fclose(f))ok=0;
+ if(ok)ok=!rename(tmp,state_path);
+ if(!ok)unlink(tmp);return ok;
+}
+static int toggle_fav(uint64_t id){
+ int i=id_find(saved.fav,saved.nfav,id);
+ if(i>=0){memmove(saved.fav+i,saved.fav+i+1,(saved.nfav-(unsigned)i-1)*sizeof(uint64_t));saved.nfav--;}
+ else {if(saved.nfav>=MAX_FAV)return 0;saved.fav[saved.nfav++]=id;}
+ return state_save();
+}
+static void remember(uint64_t id){
+ int i=id_find(saved.recent,saved.nrecent,id);if(i==0)return;
+ unsigned n=i>=0?(unsigned)i:saved.nrecent<MAX_RECENT?saved.nrecent:MAX_RECENT-1;
+ memmove(saved.recent+1,saved.recent,n*sizeof(uint64_t));saved.recent[0]=id;
+ if(i<0&&saved.nrecent<MAX_RECENT)saved.nrecent++;
+ (void)state_save();
+}
+static int *order;
+static int compare_order(const void *a,const void *b){
+ const Photo *x=photos+*(const int*)a,*y=photos+*(const int*)b;int d=0;
+ if(saved.sort==1)d=x->mtime>y->mtime?-1:x->mtime<y->mtime?1:0;
+ else if(saved.sort==2)d=x->size>y->size?-1:x->size<y->size?1:0;
+ else if(saved.sort==3)d=strcasecmp(basename_of(y->path),basename_of(x->path));
+ else d=strcasecmp(basename_of(x->path),basename_of(y->path));
+ return d?d:strcmp(x->path,y->path);
+}
+static Photo *at(int i){return photos+order[i];}
+static int build_order(int a,int b,int mode){
+ free(order);order=NULL;
+ if(b<=a)return 0;
+ order=malloc((size_t)(b-a)*sizeof *order);if(!order)return 0;
+ int n=0;
+ if(mode==2){for(unsigned j=0;j<saved.nrecent;j++)for(int i=a;i<b;i++)if(photos[i].id==saved.recent[j]){order[n++]=i;break;}}
+ else {for(int i=a;i<b;i++)if(mode!=1||id_find(saved.fav,saved.nfav,photos[i].id)>=0)order[n++]=i;
+ if(n)qsort(order,n,sizeof *order,compare_order);}
+ return n;
+}
 typedef struct {pid_t pid;int index,w,h;long long deadline;uint64_t key;char temp[80];} Job;
 static Job job;
 static void cancel_job(void){
@@ -197,6 +265,7 @@ static int start_job(const char *path,int index,int w,int h){
  pid_t pid=fork();
  if(pid<0){unlink(temp);return 0;}
  if(pid==0){
+  (void)prctl(PR_SET_PDEATHSIG,SIGKILL);if(getppid()==1)_exit(1);
   int priority=nice(10);(void)priority;
 #ifndef HOST
   struct rlimit lim={96*1024*1024,96*1024*1024};(void)setrlimit(RLIMIT_AS,&lim);
@@ -235,13 +304,15 @@ static int finish_job(uint8_t *dst){
 }
 
 static uint8_t thumbs[SLOTS][TW*TH*3],shot[W*H*3];
+static uint8_t *zoomshot;static int zoom_ready,pan_x,pan_y,rotation;
 static signed char tile_state[SLOTS],view_state;
 /* Screens: main menu, album picker, grid, viewer. A grid is an index range
  * into the same sorted library, not a second copy of its paths. */
-enum { MENU, ALBUMS, GRID, VIEW };
-static int screen=MENU,menu_choice,album_choice,album_top,from_album,lo,hi;
+enum { MENU, ALBUMS, GRID, VIEW, OPTIONS, SETTINGS, DETAILS };
+static int screen=MENU,menu_choice,menu_top,album_choice,album_top,from_album,lo,hi,option_choice,setting_choice;
 static int selected,first,view,info=1,zoom,slideshow,wheel,light;
 static long long next_slide,centre_down=-1;
+static int slide_delay(void){return (int)saved.delay*1000;}
 static int touch_x=-1,touch_y;
 static uint32_t *fbmem;static unsigned stride;
 static uint32_t fg=0xffffff,bg=0x17191d,accent=0x3276da;
@@ -279,14 +350,66 @@ static void image(const uint8_t *p,int sw,int sh,int x,int y,int w,int h,int fac
   const uint8_t *q=p+3*((size_t)sy*sw+sx);pixel(x+i,y+j,(uint32_t)q[0]<<16|(uint32_t)q[1]<<8|q[2]);
  }
 }
-static const char *menu_items[]={"All Photos","Albums","Exit"};
+static const char *menu_items[]={"All Photos","Albums","Favorites","Recently Viewed","Slideshow","Settings","Exit"};
+static const char *option_items[]={"Resume","Slideshow","Favorite","Zoom","Rotate","Photo Info"};
+static const char *sort_names[]={"Name A-Z","Newest First","Largest First","Name Z-A"};
+static void draw_view_image(void){
+ const uint8_t *p=zoom&&zoom_ready==1?zoomshot:shot;
+ int sw=zoom&&zoom_ready==1?W*2:W,sh=zoom&&zoom_ready==1?H*2:H;
+ int rw=rotation%2?sh:sw,rh=rotation%2?sw:sh;
+ int dw=W,dh=rh*W/rw;if(dh>H){dh=H;dw=rw*H/rh;}
+ int factor=zoom?2:1;dw*=factor;dh*=factor;
+ int mx=dw>W?(dw-W)/2:0,my=dh>H?(dh-H)/2:0;
+ if(pan_x>mx)pan_x=mx;if(pan_x< -mx)pan_x=-mx;
+ if(pan_y>my)pan_y=my;if(pan_y< -my)pan_y=-my;
+ int ox=(W-dw)/2+pan_x,oy=(H-dh)/2+pan_y;
+ for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+  int u=x-ox,v=y-oy;if(u<0||v<0||u>=dw||v>=dh)continue;
+  u=u*rw/dw;v=v*rh/dh;
+  int sx=u,sy=v;
+  if(rotation==1){sx=v;sy=sh-1-u;}
+  else if(rotation==2){sx=sw-1-u;sy=sh-1-v;}
+  else if(rotation==3){sx=sw-1-v;sy=u;}
+  const uint8_t *q=p+3*((size_t)sy*sw+sx);pixel(x,y,(uint32_t)q[0]<<16|(uint32_t)q[1]<<8|q[2]);
+ }
+}
+static void list_row(int y,const char *text,int chosen){
+ rect(7,y,W-14,40,chosen?accent:(light?0xe1e4e9:0x252932));
+ label(16,y+12,text,chosen?0xffffff:fg,2);
+}
 static void render(void){
- char text[128];rect(0,0,W,H,view?0:bg);
+ char text[160];rect(0,0,W,H,screen==VIEW?0:bg);
+ if(scanning){label(10,10,"PHOTOS",fg,2);snprintf(text,sizeof text,"SCANNING: %d PHOTOS",count);label(12,135,text,fg,2);label(12,170,"RETURN TO CANCEL",fg,1);return;}
+ if(screen==OPTIONS||screen==SETTINGS||screen==DETAILS){
+  label(10,10,screen==OPTIONS?"PHOTO OPTIONS":screen==SETTINGS?"SETTINGS":"PHOTO INFO",fg,2);
+  if(screen==DETAILS){
+   Photo *p=at(selected);label(10,48,basename_of(p->path),fg,1);
+   snprintf(text,sizeof text,"FORMAT: %s",ext(p->path));label(10,82,text,fg,2);
+   snprintf(text,sizeof text,"SIZE: %lld KB",(long long)(p->size/1024));label(10,115,text,fg,2);
+   time_t stamp=(time_t)p->mtime;struct tm *tm=localtime(&stamp);
+   if(tm){strftime(text,sizeof text,"%Y-%m-%d %H:%M",tm);label(10,148,text,fg,2);}
+   unsigned rw,rh;const char *fmt=raw_format(p->path);
+   if(fmt&&raw_size(p->path,fmt,&rw,&rh)){snprintf(text,sizeof text,"%u X %u",rw,rh);label(10,181,text,fg,2);}
+   label(10,275,"RETURN TO PHOTO",fg,1);return;
+  }
+  if(screen==OPTIONS){for(int i=0;i<6;i++){
+   const char *name=option_items[i];if(i==1&&slideshow)name="Stop Slideshow";
+   if(i==2&&id_find(saved.fav,saved.nfav,at(selected)->id)>=0)name="Remove Favorite";
+   if(i==3&&zoom)name="Fit to Screen";
+   list_row(42+i*42,name,i==option_choice);
+  }}else{
+   snprintf(text,sizeof text,"Sort: %s",sort_names[saved.sort]);list_row(42,text,setting_choice==0);
+   snprintf(text,sizeof text,"Slideshow: %u sec",saved.delay);list_row(84,text,setting_choice==1);
+   snprintf(text,sizeof text,"Shuffle: %s",saved.shuffle?"On":"Off");list_row(126,text,setting_choice==2);
+   list_row(168,"Back",setting_choice==3);
+  }
+  return;
+ }
  if(screen==MENU||screen==ALBUMS){
   label(10,10,screen==MENU?"PHOTOS":"ALBUMS",fg,2);
   snprintf(text,sizeof text,"%d %s",screen==MENU?count:album_count,screen==MENU?"PHOTOS":"FOLDERS");
   label(225,14,text,fg,1);
-  int total=screen==MENU?3:album_count,top=screen==MENU?0:album_top,choice=screen==MENU?menu_choice:album_choice;
+  int total=screen==MENU?7:album_count,top=screen==MENU?menu_top:album_top,choice=screen==MENU?menu_choice:album_choice;
   for(int i=0;i<6&&top+i<total;i++){
    int j=top+i,y=42+i*42;int chosen=j==choice;
    rect(7,y,W-14,40,chosen?accent:(light?0xe1e4e9:0x252932));
@@ -300,11 +423,12 @@ static void render(void){
  }
  if(hi<=lo){label(12,12,"PHOTOS",fg,2);label(20,125,"NO PHOTOS FOUND",fg,2);label(20,170,"RETURN TO EXIT",fg,1);return;}
  if(view){
-  if(view_state==1)image(shot,W,H,0,0,W,H,zoom?2:1);
+  if(view_state==1)draw_view_image();
   else label(15,140,view_state<0?"CANNOT OPEN PHOTO":"LOADING PHOTO",0xffffff,2);
   if(info||view_state!=1){
    rect(0,276,W,44,0x101216);snprintf(text,sizeof text,"%d / %d%s%s",selected-lo+1,hi-lo,slideshow?"  SLIDESHOW":"",zoom?"  2X":"");
-   label(8,280,text,0xffffff,1);label(8,295,basename_of(photos[selected].path),0xffffff,1);
+   label(8,280,text,0xffffff,1);label(8,295,basename_of(at(selected)->path),0xffffff,1);
+   if(zoom&&zoom_ready==0)label(260,280,"LOADING 2X",0xffffff,1);
   }
   return;
  }
@@ -315,27 +439,54 @@ static void render(void){
   if(tile_state[i]==1)image(thumbs[i],TW,TH,x,y,TW,TH,1);
   else label(x+6,y+32,tile_state[i]<0?"ERROR":"...",0xffffff,1);
  }
- rect(0,282,W,38,bg);label(8,285,basename_of(photos[selected].path),fg,1);label(8,303,"CENTRE OPEN / RETURN BACK",fg,1);
+ rect(0,282,W,38,bg);label(8,285,basename_of(at(selected)->path),fg,1);label(8,303,"CENTRE OPEN / RETURN BACK",fg,1);
 }
-static void reset_view(void){cancel_job();view_state=0;zoom=0;next_slide=now_ms()+5000;}
+static void reset_view(void){cancel_job();view_state=0;zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();}
 static int wrap(int x,int n){if(n<=0)return 0;x%=n;return x<0?x+n:x;}
 static int grid_page(void){return lo+((selected-lo)/SLOTS)*SLOTS;}
-static void enter_grid(int a,int b,int album){
- cancel_job();lo=a;hi=b;selected=first=a;from_album=album;screen=GRID;view=0;
+static void enter_grid(int a,int b,int album,int mode){
+ cancel_job();lo=0;hi=build_order(a,b,mode);selected=first=0;from_album=album;screen=GRID;view=0;
  memset(tile_state,0,sizeof tile_state);
 }
+static void open_view(void);
+static void change_zoom(void){
+ cancel_job();zoom=!zoom;pan_x=pan_y=0;
+ free(zoomshot);zoomshot=NULL;zoom_ready=0;
+ if(zoom){zoomshot=malloc((size_t)W*H*12);if(!zoomshot)zoom_ready=-1;}
+}
 static void choose(void){
+ if(scanning)return;
  if(screen==MENU){
-  if(menu_choice==0)enter_grid(0,count,0);
+  if(menu_choice==0)enter_grid(0,count,0,0);
   else if(menu_choice==1){screen=ALBUMS;album_choice=album_top=0;}
+  else if(menu_choice==2)enter_grid(0,count,0,1);
+  else if(menu_choice==3)enter_grid(0,count,0,2);
+  else if(menu_choice==4){enter_grid(0,count,0,0);if(hi){open_view();slideshow=1;}}
+  else if(menu_choice==5){screen=SETTINGS;setting_choice=0;}
   else stopping=1;
  }else if(screen==ALBUMS&&album_count){
-  enter_grid(albums[album_choice].start,albums[album_choice].end,1);
+  enter_grid(albums[album_choice].start,albums[album_choice].end,1,0);
+ }else if(screen==OPTIONS){
+  screen=VIEW;
+  if(option_choice==1){slideshow=!slideshow;next_slide=now_ms()+slide_delay();}
+  if(option_choice==2)(void)toggle_fav(at(selected)->id);
+  if(option_choice==3)change_zoom();
+  if(option_choice==4){rotation=(rotation+1)%4;pan_x=pan_y=0;}
+  if(option_choice==5)screen=DETAILS;
+ }else if(screen==SETTINGS){
+  if(setting_choice==0)saved.sort=(saved.sort+1)%4;
+  else if(setting_choice==1){const unsigned secs[]={3,5,10,15,30,60};unsigned i=0;while(i<5&&secs[i]!=saved.delay)i++;saved.delay=secs[(i+1)%6];}
+  else if(setting_choice==2)saved.shuffle=!saved.shuffle;
+  else {screen=MENU;return;}
+  (void)state_save();
  }
 }
 static void move_selection(int delta){
  if(!delta)return;
- if(screen==MENU){menu_choice=wrap(menu_choice+delta,3);return;}
+ if(screen==MENU){menu_choice=wrap(menu_choice+delta,7);if(menu_choice<menu_top)menu_top=menu_choice;if(menu_choice>=menu_top+6)menu_top=menu_choice-5;return;}
+ if(screen==OPTIONS){option_choice=wrap(option_choice+delta,6);return;}
+ if(screen==SETTINGS){setting_choice=wrap(setting_choice+delta,4);return;}
+ if(screen==DETAILS)return;
  if(screen==ALBUMS){
   album_choice=wrap(album_choice+delta,album_count);
   if(album_choice<album_top)album_top=album_choice;
@@ -352,7 +503,10 @@ static void move_selection(int delta){
 }
 static void open_view(void){if(hi<=lo)return;screen=VIEW;view=1;info=1;reset_view();}
 static void back(void){
- if(view){cancel_job();screen=GRID;view=slideshow=zoom=0;int page=grid_page();if(first!=page){first=page;memset(tile_state,0,sizeof tile_state);}}
+ if(scanning){stopping=1;return;}
+ if(screen==DETAILS||screen==OPTIONS){screen=VIEW;next_slide=now_ms()+slide_delay();return;}
+ if(screen==SETTINGS){screen=MENU;return;}
+ if(view){cancel_job();screen=GRID;view=slideshow=zoom=zoom_ready=0;free(zoomshot);zoomshot=NULL;int page=grid_page();if(first!=page){first=page;memset(tile_state,0,sizeof tile_state);}}
  else if(screen==GRID){cancel_job();screen=from_album?ALBUMS:MENU;}
  else if(screen==ALBUMS)screen=MENU;
  else stopping=1;
@@ -363,7 +517,9 @@ static void input(const char *m){
  if(sscanf(m,"k %c %d",&kind,&v)==2){
   if(v==218&&kind=='d'&&centre_down<0)centre_down=now_ms();
   if(v==218&&kind=='u'){long long held=centre_down<0?0:now_ms()-centre_down;centre_down=-1;
-   if(screen==MENU||screen==ALBUMS)choose();else if(!view)open_view();else if(held>=600){slideshow=!slideshow;next_slide=now_ms()+5000;}else info=!info;}
+   if(scanning){}else if(screen==MENU||screen==ALBUMS||screen==OPTIONS||screen==SETTINGS)choose();
+   else if(screen==DETAILS)back();
+   else if(!view)open_view();else if(held>=600){screen=OPTIONS;option_choice=0;cancel_job();}else info=!info;}
   if(v==170&&kind=='u')back();
   return;
  }
@@ -371,12 +527,16 @@ static void input(const char *m){
  if(kind=='d'){touch_x=x;touch_y=y;}
  else if(kind=='u'&&touch_x>=0){
   int dx=x-touch_x,dy=y-touch_y;
-  if(screen==MENU||screen==ALBUMS){
+  if(scanning){touch_x=-1;return;}
+  if(screen==OPTIONS||screen==SETTINGS){if(abs(dx)<20&&abs(dy)<20&&y>=42&&y<294){int i=(y-42)/42;if(screen==OPTIONS&&i<6){option_choice=i;choose();}else if(screen==SETTINGS&&i<4){setting_choice=i;choose();}}}
+  else if(screen==DETAILS)back();
+  else if(screen==MENU||screen==ALBUMS){
    if(abs(dy)>45)move_selection(dy<0?3:-3);
-   else if(abs(dx)<20&&abs(dy)<20&&y>=42){int i=(y-42)/42;if(screen==MENU&&i<3){menu_choice=i;choose();}else if(screen==ALBUMS&&album_top+i<album_count&&i<6){album_choice=album_top+i;choose();}}
+   else if(abs(dx)<20&&abs(dy)<20&&y>=42){int i=(y-42)/42;if(screen==MENU&&i<6&&menu_top+i<7){menu_choice=menu_top+i;choose();}else if(screen==ALBUMS&&album_top+i<album_count&&i<6){album_choice=album_top+i;choose();}}
   }else if(view){
-   if(abs(dx)>40&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
-   else if(abs(dy)<20&&abs(dx)<20){if(y<65)zoom=!zoom;else info=!info;}
+   if(zoom&&(abs(dx)>15||abs(dy)>15)){pan_x+=dx;pan_y+=dy;}
+   else if(abs(dx)>40&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
+   else if(abs(dy)<20&&abs(dx)<20){if(y<65)change_zoom();else info=!info;}
   }else if(abs(dy)>45)move_selection(dy<0?SLOTS:-SLOTS);
   else if(abs(dx)<20&&abs(dy)<20&&y>=36&&y<279){
    int i=first+((y-36)/81)*COLS+(x/93);if(i<hi){selected=i;open_view();}
@@ -386,28 +546,33 @@ static void input(const char *m){
 }
 static int update_decode(void){
  if(job.pid){
-  int i=job.index,w=job.w;uint64_t key=job.key;uint8_t *dst=w==W?shot:thumbs[i-first];
+  int i=job.index,w=job.w;uint64_t key=job.key;uint8_t *dst=w==W?shot:w==W*2?zoomshot:thumbs[i-first];
   int done=finish_job(dst);if(!done)return 0;
-  if(w==W){view_state=(signed char)done;next_slide=now_ms()+5000;}
-  else {tile_state[i-first]=(signed char)done;if(done==1&&key==photo_key(photos[i].path))cache_write(key,dst);}
+  if(w==W){view_state=(signed char)done;next_slide=now_ms()+slide_delay();if(done==1)remember(at(i)->id);}
+  else if(w==W*2)zoom_ready=done;
+  else {tile_state[i-first]=(signed char)done;if(done==1&&key==photo_key(at(i)->path))cache_write(key,dst);}
   return 1;
  }
- if(screen==MENU||screen==ALBUMS||hi<=lo)return 0;
- if(view){if(!view_state&&!start_job(photos[selected].path,selected,W,H)){view_state=-1;return 1;}}
+ if(screen!=GRID&&screen!=VIEW)return 0;
+ if(hi<=lo)return 0;
+ if(view){
+  if(!view_state){if(!start_job(at(selected)->path,selected,W,H)){view_state=-1;return 1;}}
+  else if(zoom&&zoomshot&&!zoom_ready&&view_state==1){if(!start_job(at(selected)->path,selected,W*2,H*2)){zoom_ready=-1;return 1;}}
+ }
  else for(int k=0;k<SLOTS;k++){
   int i=(selected-first+k)%SLOTS;if(first+i>=hi||tile_state[i])continue;
-  if(cache_read(photo_key(photos[first+i].path),thumbs[i])){tile_state[i]=1;return 1;}
-  if(!start_job(photos[first+i].path,first+i,TW,TH)){tile_state[i]=-1;return 1;}break;
+  if(cache_read(photo_key(at(first+i)->path),thumbs[i])){tile_state[i]=1;return 1;}
+  if(!start_job(at(first+i)->path,first+i,TW,TH)){tile_state[i]=-1;return 1;}break;
  }
  return 0;
 }
 static int bind_socket(void){
- int fd=socket(AF_UNIX,SOCK_DGRAM,0);if(fd<0)return -1;
+ int fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_CLOEXEC,0);if(fd<0)return -1;
  struct sockaddr_un addr;memset(&addr,0,sizeof addr);addr.sun_family=AF_UNIX;strcpy(addr.sun_path,SOCKET_PATH);
  struct stat s;if(!lstat(SOCKET_PATH,&s)){
   if(!S_ISSOCK(s.st_mode)){close(fd);return -1;}
   if(connect(fd,(struct sockaddr*)&addr,sizeof addr)==0||errno!=ECONNREFUSED){close(fd);return -1;}
-  close(fd);if(unlink(SOCKET_PATH))return -1;fd=socket(AF_UNIX,SOCK_DGRAM,0);if(fd<0)return -1;
+  close(fd);if(unlink(SOCKET_PATH))return -1;fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_CLOEXEC,0);if(fd<0)return -1;
  }
  if(bind(fd,(struct sockaddr*)&addr,sizeof addr)){close(fd);return -1;}return fd;
 }
@@ -448,30 +613,33 @@ int main(int argc,char **argv){
   free(photos);free(albums);return truncated?2:0;
  }
  int input_fd=bind_socket();if(input_fd<0)return 1;
- int fb=open("/dev/fb0",O_RDWR);struct fb_var_screeninfo v;struct fb_fix_screeninfo f;
+ int fb=open("/dev/fb0",O_RDWR|O_CLOEXEC);struct fb_var_screeninfo v;struct fb_fix_screeninfo f;
  if(fb<0||ioctl(fb,FBIOGET_VSCREENINFO,&v)||ioctl(fb,FBIOGET_FSCREENINFO,&f)||v.xres!=H||v.yres!=W||v.bits_per_pixel!=32||v.red.offset!=16||v.green.offset!=8||v.blue.offset!=0||v.xoffset||f.line_length%4||f.line_length<H*4||
  (uint64_t)(v.yoffset+W)*f.line_length>f.smem_len){if(fb>=0)close(fb);close(input_fd);unlink(SOCKET_PATH);return 1;}
  void *map=mmap(NULL,f.smem_len,PROT_READ|PROT_WRITE,MAP_SHARED,fb,0);
  if(map==MAP_FAILED){close(fb);close(input_fd);unlink(SOCKET_PATH);return 1;}
  stride=f.line_length/4;fbmem=(uint32_t*)map+(size_t)v.yoffset*stride;theme();
  rect(0,0,W,H,bg);label(12,12,"PHOTOS",fg,2);label(12,130,"SCANNING CARD...",fg,2);
- scan(root,0);if(count)qsort(photos,count,sizeof *photos,compare);
- make_albums();
+ state_load();scan_begin(root);
  cache_open("/mnt/mmc/.qphotos/thumbs-v2.bin");
+ if(cache)fcntl(fileno(cache),F_SETFD,FD_CLOEXEC);
  int dirty=1;
  while(!stopping){
-  if(count&&update_decode())dirty=1;
-  if(view&&slideshow&&view_state&&now_ms()>=next_slide){move_selection(1);next_slide=now_ms()+5000;dirty=1;}
+  if(scanning){scan_slice();dirty=1;if(!scanning){if(count)qsort(photos,count,sizeof *photos,compare);make_albums();}}
+  else if(count&&update_decode())dirty=1;
+  if(screen==VIEW&&slideshow&&view_state&&now_ms()>=next_slide){
+   int delta=saved.shuffle&&hi-lo>1?1+rand()%(hi-lo-1):1;move_selection(delta);next_slide=now_ms()+slide_delay();dirty=1;
+  }
   if(dirty){render();dirty=0;}
-  int pending=job.pid>0;
+  int pending=job.pid>0||scanning;
   if(screen==GRID&&!pending)for(int i=0;i<SLOTS&&first+i<hi;i++)if(!tile_state[i])pending=1;
-  if(view&&!view_state)pending=1;
+  if(screen==VIEW&&(!view_state||(zoom&&zoomshot&&!zoom_ready&&view_state==1)))pending=1;
   struct pollfd p={input_fd,POLLIN,0};
-  int r=poll(&p,1,pending?60:slideshow?100:-1);
+  int r=poll(&p,1,scanning?1:pending?60:screen==VIEW&&slideshow?100:-1);
   if(r>0&&(p.revents&POLLIN)){
    char msg[80];ssize_t n=recv(input_fd,msg,sizeof msg-1,0);if(n>0){msg[n]=0;input(msg);dirty=1;}
   }else if(r<0&&errno!=EINTR)break;
  }
- cancel_job();if(cache)fclose(cache);for(int i=0;i<count;i++)free(photos[i].path);free(photos);free(albums);
+ cancel_job();scan_close();free(order);free(zoomshot);if(cache)fclose(cache);for(int i=0;i<count;i++)free(photos[i].path);free(photos);free(albums);
  munmap(map,f.smem_len);close(fb);close(input_fd);unlink(SOCKET_PATH);return 0;
 }

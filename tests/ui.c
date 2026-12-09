@@ -1,0 +1,33 @@
+/* Include the real gallery state machine; no duplicate mock implementation. */
+#define HOST 1
+#define main gallery_main
+#include "../src/photos.c"
+#undef main
+#include <assert.h>
+int main(void){
+ char dir[]="/tmp/qphotos-test-XXXXXX";assert(mkdtemp(dir));
+ char state[4096];snprintf(state,sizeof state,"%s/state",dir);state_path=state;
+ struct stat st={0};st.st_size=100;st.st_mtime=100;
+ assert(append("/photos/a.jpg",&st));st.st_size=200;st.st_mtime=200;
+ assert(append("/photos/b.jpg",&st));assert(append("/photos/sub/c.png",&st));
+ qsort(photos,count,sizeof *photos,compare);make_albums();
+ assert(album_count==2);
+ choose();assert(screen==GRID&&hi==3);
+ open_view();assert(screen==VIEW);screen=OPTIONS;option_choice=2;choose();
+ assert(saved.nfav==1);remember(at(selected)->id);assert(saved.nrecent==1);
+ back();back();assert(screen==MENU);menu_choice=2;choose();assert(hi==1);
+ assert(!strcmp(at(0)->path,"/photos/a.jpg"));
+ back();menu_choice=3;choose();assert(hi==1);
+ back();menu_choice=5;choose();assert(screen==SETTINGS);choose();assert(saved.sort==1);
+ setting_choice=3;choose();menu_choice=0;choose();assert(at(0)->mtime==200);
+ open_view();screen=OPTIONS;option_choice=3;choose();assert(zoom&&zoomshot);
+ screen=OPTIONS;option_choice=4;choose();assert(rotation==1);
+ static uint32_t buffer[W*H];fbmem=buffer;stride=H;view_state=1;render();
+ move_selection(1);assert(!zoom&&!zoomshot&&!rotation);
+ back();back();menu_choice=1;choose();assert(screen==ALBUMS);choose();assert(hi==2);
+ back();back();saved.nfav=0;saved.nrecent=0;state_load();assert(saved.nfav==1&&saved.nrecent==1);
+ free(order);free(albums);for(int i=0;i<count;i++)free(photos[i].path);free(photos);
+ unlink(state);rmdir(dir);
+ puts("Gallery navigation, favorites persistence, recent history, sorting, zoom and rotation passed.");
+ return 0;
+}
