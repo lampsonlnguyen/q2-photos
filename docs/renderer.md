@@ -5,3 +5,5 @@ Grid: upstream DiamondBond/q2-pod at 3acc33ab646b7c548e9ac0e70a937ccc55f70756, p
 Cover Flow: independent integer perspective shelf inspired by patch/coverflow_render.c. Seven positions, bounded existing preview buffers, tap sides or swipe, centre to open. Hold Centre in gallery switches modes, persisted in settings with compatibility for prior favorites/history files. Not the firmware's animated 3D renderer.
 
 Appearance: C port of Q2 Toolbox theme.go, ui.go, and text.go at bc9fa571a315cf42ff2a422abd2ed639e58ac1c1. Uses same pinned bitmap faces, compressed to 4-bit alpha; includes original font notices. Extended Latin/Vietnamese fallback uses existing DejaVu subset. No Go device code, no private AWTK API calls. Physical comparison still required. The Classic bar is 26px, others 30px.
+
+Wheel input follows Toolbox's firmware-derived 28 raw units per tick at 50%, 10–200% sensitivity and 140ms idle/reversal reset. Regression tests cover all four look families, old state compatibility, mode switches, touch, and reuse of overlapping grid rows.

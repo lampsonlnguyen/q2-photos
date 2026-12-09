@@ -42,9 +42,10 @@ static Look read_look(const char *config,const char *card,const char *popup,int 
    else if(!strcmp(p,"LIGHT"))mode=look_number(v,2,0);
    else if(!strcmp(p,"ROUNDED"))rounded=look_number(v,1,-1);
    else for(int i=0;i<4;i++)if(!strcmp(p,keys[i]))values[i]=look_number(v,10,-1);
-  }else if(sec==2&&!strcmp(p,"WHEELSENSITIVITY"))wheel=look_number(v,100,50);
+  }else if(sec==2&&!strcmp(p,"WHEELSENSITIVITY"))wheel=look_number(v,200,50);
  }fclose(f);}
- Look l={.theme=theme,.light=mode==1||(mode==2&&hour>=7&&hour<19),.wheel_step=20-wheel*14/100};
+ if(wheel<10||wheel%10)wheel=50;
+ Look l={.theme=theme,.light=mode==1||(mode==2&&hour>=7&&hour<19),.wheel_step=(28*16*50+wheel/2)/wheel};
  int a=values[theme];if(a<0||!(offered[theme]&(1u<<a)))a=defaults[theme];
  uint32_t tone=tones[a],page=0,custom=0;int has_page=0,has_tone=0,valid=0;
  l.rounded=!classic_look(&l)&&(rounded<0?theme==MINIMAL:rounded);

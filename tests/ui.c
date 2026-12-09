@@ -29,10 +29,22 @@ int main(void){
  assert(PH_TILE_W==93&&PH_TILE_H==80&&PH_THUMB_W==85&&PH_THUMB_H==72);
  for(int t=0;t<4;t++){look.theme=t;look.rounded=t==0;render();}
  FILE *cfg=fopen(state,"w");assert(cfg);fputs("[IPOD]\nTHEME=2\nACCENT=4\nLIGHT=1\nROUNDED=1\n[Q2POD]\nWHEELSENSITIVITY=100\n",cfg);fclose(cfg);
- Look l=read_look(state,NULL,NULL,12);assert(l.theme==MODERN&&l.light&&l.rounded&&l.pick==0x2a6ad8&&l.wheel_step==6);
+ Look l=read_look(state,NULL,NULL,12);assert(l.theme==MODERN&&l.light&&l.rounded&&l.pick==0x2a6ad8&&l.wheel_step==224);
  selected=1;memset(tile_state,1,sizeof tile_state);switch_layout();assert(saved.layout==1);
  render();move_selection(1);render();input("t d 187 150");input("t u 187 150");assert(screen==VIEW);
  back();assert(screen==GRID&&saved.layout==1);back();assert(state_save());saved.layout=0;saved.nfav=0;saved.nrecent=0;state_load();assert(saved.nfav==1&&saved.nrecent==1&&saved.layout==1);
+ /* A gallery spanning more than a single viewport retains the overlapping row. */
+ saved.layout=0;screen=MENU;menu_choice=0;
+ for(int i=0;i<21;i++){char p[80];snprintf(p,sizeof p,"/photos/test-%02d.jpg",i);assert(append(p,&st));}
+ choose();assert(screen==GRID&&hi==24);selected=11;first=0;memset(tile_state,0,sizeof tile_state);
+ tile_state[4]=1;thumbs[4][0]=123;move_selection(1);
+ assert(selected==12&&first==4&&tile_state[0]==1&&thumbs[0][0]==123);
+ switch_layout();assert(saved.layout==1&&selected==12&&first==9);
+ render();move_selection(1);render();switch_layout();assert(saved.layout==0&&first%4==0);
+ input("t d 46 45");input("t u 46 45");assert(screen==VIEW);back();assert(screen==GRID);
+ /* Legacy library state files load without losing favorites or recent history. */
+ FILE *legacy=fopen(state,"wb");assert(legacy);assert(fwrite(&saved,1,offsetof(State,layout),legacy)==offsetof(State,layout));fclose(legacy);
+ saved.layout=1;saved.nfav=0;state_load();assert(saved.layout==0&&saved.nfav==1);
  free(order);free(albums);for(int i=0;i<count;i++)free(photos[i].path);free(photos);
  unlink(state);rmdir(dir);
  puts("Gallery navigation, favorites persistence, recent history, sorting, zoom and rotation passed.");

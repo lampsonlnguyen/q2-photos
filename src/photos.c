@@ -396,7 +396,7 @@ static int slide_delay(void){return (int)saved.delay*1000;}
 static int touch_x=-1,touch_y;
 static uint32_t *fbmem;static unsigned stride;
 static uint32_t fg=0xffffff,bg=0,accent=0x424242;
-static Look look={.theme=MINIMAL,.rounded=1,.page=0,.ink=0xffffff,.quiet=0x8c8c8c,.pick=0x424242,.pick_ink=0xffffff,.wheel_step=13};
+static Look look={.theme=MINIMAL,.rounded=1,.page=0,.ink=0xffffff,.quiet=0x8c8c8c,.pick=0x424242,.pick_ink=0xffffff,.wheel_step=28*16};
 static void pixel(int x,int y,uint32_t rgb){if((unsigned)x<W&&(unsigned)y<H)fbmem[(size_t)x*stride+H-1-y]=0xff000000u|rgb;}
 static void rect(int x,int y,int w,int h,uint32_t rgb){for(int i=x;i<x+w;i++)for(int j=y;j<y+h;j++)pixel(i,j,rgb);}
 #include "font-generated.h"
@@ -730,7 +730,16 @@ static void back(void){
 }
 static void input(const char *m){
  int v,x,y;char kind;
- if(sscanf(m,"w %d",&v)==1&&v>=-2000&&v<=2000){wheel-=v;int step=look.wheel_step>0?look.wheel_step:13;int n=wheel/step;wheel%=step;move_selection(n);return;}
+ if(sscanf(m,"w %d",&v)==1&&v>=-2000&&v<=2000){
+  static long long last_wheel;
+  if(!v)return;
+  long long now=now_ms();int travel=-v;
+  if(travel>200)travel=200;if(travel< -200)travel=-200;
+  if(!last_wheel||now-last_wheel>140||(wheel&&((travel<0)!=(wheel<0))))wheel=0;
+  last_wheel=now;wheel+=travel*16;
+  int step=look.wheel_step>0?look.wheel_step:28*16;
+  int n=wheel/step;wheel%=step;move_selection(n);return;
+ }
  if(sscanf(m,"k %c %d",&kind,&v)==2){
   if(v==218&&kind=='d'&&centre_down<0)centre_down=now_ms();
   if(v==218&&kind=='u'){long long held=centre_down<0?0:now_ms()-centre_down;centre_down=-1;
