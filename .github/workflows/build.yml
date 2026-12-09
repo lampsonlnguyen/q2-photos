@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y gcc make ffmpeg libheif-dev libheif-examples
+      - run: sudo apt-get update && sudo apt-get install -y gcc make ffmpeg libheif-dev libheif-examples libheif-plugin-x265 libheif-plugin-libde265
       - run: make check && make build/heif-first-host && python3 tests/heif.py
   q2:
     runs-on: ubuntu-24.04

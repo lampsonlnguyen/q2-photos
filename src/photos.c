@@ -101,7 +101,7 @@ static int start_job(const char *path,int index,int w,int h){
  pid_t pid=fork();
  if(pid<0){unlink(temp);return 0;}
  if(pid==0){
-  nice(10);
+  int priority=nice(10);(void)priority;
 #ifndef HOST
   struct rlimit lim={96*1024*1024,96*1024*1024};(void)setrlimit(RLIMIT_AS,&lim);
 #endif
@@ -162,7 +162,9 @@ static void label(int x,int y,const char *s,uint32_t c,int scale){
   uint8_t other[5]={0,0,0,0,0};
   if(!g){if(ch=='.')other[2]=64;else if(ch=='-')other[1]=other[2]=other[3]=8;
    else if(ch==':' )other[2]=36;else if(ch=='/' ){other[0]=64;other[1]=32;other[2]=16;other[3]=8;other[4]=4;}
-   else if(ch!=' '){other[0]=2;other[1]=1;other[2]=81;other[3]=9;other[4]=6;}g=other;}
+   else if(ch!=' '){other[0]=2;other[1]=1;other[2]=81;other[3]=9;other[4]=6;}
+   g=other;
+  }
   for(int a=0;a<5;a++)for(int b=0;b<7;b++)if(g[a]&(1<<b))rect(x+a*scale,y+b*scale,scale,scale,c);
   x+=6*scale;
  }
@@ -170,7 +172,10 @@ static void label(int x,int y,const char *s,uint32_t c,int scale){
 static void image(const uint8_t *p,int sw,int sh,int x,int y,int w,int h,int factor){
  for(int j=0;j<h;j++)for(int i=0;i<w;i++){
   int sx=(i*sw/w-sw/2)/factor+sw/2,sy=(j*sh/h-sh/2)/factor+sh/2;
-  if(sx<0)sx=0;if(sx>=sw)sx=sw-1;if(sy<0)sy=0;if(sy>=sh)sy=sh-1;
+  if(sx<0)sx=0;
+  if(sx>=sw)sx=sw-1;
+  if(sy<0)sy=0;
+  if(sy>=sh)sy=sh-1;
   const uint8_t *q=p+3*((size_t)sy*sw+sx);pixel(x+i,y+j,(uint32_t)q[0]<<16|(uint32_t)q[1]<<8|q[2]);
  }
 }
@@ -197,8 +202,10 @@ static void render(void){
 }
 static void reset_view(void){cancel_job();view_state=0;zoom=0;next_slide=now_ms()+5000;}
 static void move_selection(int delta){
- if(!count||!delta)return;int next=(selected+delta)%count;if(next<0)next+=count;
- if(next==selected)return;selected=next;
+ if(!count||!delta)return;
+ int next=(selected+delta)%count;if(next<0)next+=count;
+ if(next==selected)return;
+ selected=next;
  if(view){reset_view();return;}
  int page=(selected/SLOTS)*SLOTS;
  if(first!=page){cancel_job();first=page;memset(tile_state,0,sizeof tile_state);}
