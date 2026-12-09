@@ -8,7 +8,9 @@ LIBS = $(SYSROOT)/lib/libc.so.6 $(SYSROOT)/lib/libgcc_s.so.1 $(SYSROOT)/lib/ld-l
 all: dist/q2-photos.zip
 build/font-generated.h: tools/font.py
 	python3 tools/font.py
-build/photos.o: build/font-generated.h src/metadata.h src/qoi.h
+build/q2-faces.h: tools/q2_faces.py
+	python3 tools/q2_faces.py
+build/photos.o: build/font-generated.h build/q2-faces.h src/metadata.h src/qoi.h src/look.h
 build/%.o: src/%.c
 	mkdir -p build
 	$(Q2_CC) $(Q2_FLAGS) -Ibuild -c $< -o $@
@@ -21,9 +23,11 @@ $(CARD)/q2app: q2app
 $(CARD)/art.stamp: tools/icons.py
 	python3 tools/icons.py
 	touch $@
-$(CARD)/FONT-LICENSE:
+$(CARD)/FONT-LICENSE: build/q2-faces.h
 	mkdir -p $(CARD)
 	cp /usr/share/doc/fonts-dejavu-core/copyright $@
+	cp build/q2-faces/GUST-FONT-LICENSE.txt $(CARD)/
+	cp build/q2-faces/LIBERATION-LICENSE.txt $(CARD)/
 $(CARD)/LICENSE: LICENSE
 	mkdir -p $(CARD)
 	cp $< $@
@@ -32,15 +36,15 @@ $(CARD)/webp-decode: src/webp-decode.c tools/build-webp-q2.sh src/crt-q2.c src/m
 $(CARD)/heif-first: src/heif-first.c src/crt-heic.c src/heic-compat.c tools/build-heic-q2.sh
 	Q2_SYSROOT="$(SYSROOT)" bash tools/build-heic-q2.sh
 dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app $(CARD)/art.stamp $(CARD)/LICENSE $(CARD)/FONT-LICENSE $(CARD)/webp-decode $(CARD)/heif-first
-	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app .qphotos/icon.png .qphotos/icon-40.png .qphotos/pane.png .qphotos/LICENSE .qphotos/FONT-LICENSE .qphotos/webp-decode .qphotos/LICENSE-webp .qphotos/PATENTS-webp .qphotos/heif-first .qphotos/LICENSE-libheif .qphotos/LICENSE-libde265
-build/photos-host: src/photos.c src/qoi.h src/metadata.h build/font-generated.h
+	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app .qphotos/icon.png .qphotos/icon-40.png .qphotos/pane.png .qphotos/LICENSE .qphotos/FONT-LICENSE .qphotos/GUST-FONT-LICENSE.txt .qphotos/LIBERATION-LICENSE.txt .qphotos/webp-decode .qphotos/LICENSE-webp .qphotos/PATENTS-webp .qphotos/heif-first .qphotos/LICENSE-libheif .qphotos/LICENSE-libde265
+build/photos-host: src/photos.c src/qoi.h src/metadata.h src/look.h build/font-generated.h build/q2-faces.h
 	mkdir -p build
 	$(CC) -Ibuild -DHOST -O2 -std=gnu11 -Wall -Wextra -o $@ $<
 build/heif-first-host: src/heif-first.c
 	mkdir -p build
 	$(CC) -O2 -Wall -Wextra -o $@ $< $$(pkg-config --cflags --libs libheif)
 heif-q2: $(CARD)/heif-first
-build/ui-test: tests/ui.c src/photos.c src/qoi.h src/metadata.h build/font-generated.h
+build/ui-test: tests/ui.c src/photos.c src/qoi.h src/metadata.h src/look.h build/font-generated.h build/q2-faces.h
 	mkdir -p build
 	$(CC) -Ibuild -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -o $@ $<
 build/webp-decode-host: src/webp-decode.c src/metadata.h

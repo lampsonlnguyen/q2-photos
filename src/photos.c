@@ -26,6 +26,7 @@
 #include <stddef.h>
 #include "metadata.h"
 #include "qoi.h"
+#include "look.h"
 
 enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_BYTES=4*1024*1024 };
 #define SOCKET_PATH "/tmp/q2-qphotos.input.sock"
@@ -394,10 +395,12 @@ static long long next_slide,centre_down=-1;
 static int slide_delay(void){return (int)saved.delay*1000;}
 static int touch_x=-1,touch_y;
 static uint32_t *fbmem;static unsigned stride;
-static uint32_t fg=0xffffff,bg=0x17191d,accent=0x3276da;
+static uint32_t fg=0xffffff,bg=0,accent=0x424242;
+static Look look={.theme=MINIMAL,.rounded=1,.page=0,.ink=0xffffff,.quiet=0x8c8c8c,.pick=0x424242,.pick_ink=0xffffff,.wheel_step=13};
 static void pixel(int x,int y,uint32_t rgb){if((unsigned)x<W&&(unsigned)y<H)fbmem[(size_t)x*stride+H-1-y]=0xff000000u|rgb;}
 static void rect(int x,int y,int w,int h,uint32_t rgb){for(int i=x;i<x+w;i++)for(int j=y;j<y+h;j++)pixel(i,j,rgb);}
 #include "font-generated.h"
+#include "q2-faces.h"
 static unsigned next_cp(const char **p){
  const unsigned char *s=(const unsigned char*)*p;unsigned c=*s++;
  if(c>=0xc2&&c<=0xf4){
@@ -412,12 +415,50 @@ static int glyph(unsigned cp){
  return lo<(int)(sizeof glyphs/sizeof *glyphs)&&glyphs[lo].cp==cp?lo:'?'-32;
 }
 static int font_size(int scale){return scale==2?FONT_HEIGHT:15;}
+static int title_text;
+static const QFace *face_for(int scale){
+ if(classic_look(&look))return title_text||scale==1?&classic15:&classic19;
+ if(title_text&&look.theme==MODERN)return &bold18;
+ return scale==1?&sans14:&sans17;
+}
+static int face_index(unsigned cp){return cp>=32&&cp<127?(int)cp-32:cp>=160&&cp<256?(int)cp-160+95:cp==0x2026?191:-1;}
+static int native_string(const char *s){while(*s)if(face_index(next_cp(&s))<0)return 0;return 1;}
+static void blend_pixel(int x,int y,uint32_t c,unsigned a){
+ if((unsigned)x>=W||(unsigned)y>=H||!a)return;
+ if(a>=255){pixel(x,y,c);return;}
+ uint32_t old=fbmem[(size_t)x*stride+H-1-y];pixel(x,y,mix_color(old,c,a,255));
+}
+static void rounded_rect(int x,int y,int w,int h,int r,uint32_t c){
+ if(r<=0){rect(x,y,w,h,c);return;}
+ if(r>w/2)r=w/2;if(r>h/2)r=h/2;
+ rect(x+r,y,w-2*r,h,c);rect(x,y+r,r,h-2*r,c);rect(x+w-r,y+r,r,h-2*r,c);
+ for(int j=0;j<r;j++)for(int i=0;i<r;i++){
+  unsigned a=0;for(int sy=0;sy<4;sy++)for(int sx=0;sx<4;sx++){
+   int dx=8*(r-i)-2*sx-1,dy=8*(r-j)-2*sy-1;
+   if(dx*dx+dy*dy<=64*r*r)a++;
+  }
+  a=a*255/16;blend_pixel(x+i,y+j,c,a);blend_pixel(x+w-1-i,y+j,c,a);
+  blend_pixel(x+i,y+h-1-j,c,a);blend_pixel(x+w-1-i,y+h-1-j,c,a);
+ }
+}
+static void native_label(int x,int y,const char *s,uint32_t c,int scale,int right){
+ const QFace *f=face_for(scale);int top=y+(font_size(scale)-f->h)/2;
+ while(*s&&x<right){int i=face_index(next_cp(&s));if(i<0)break;int w=f->adv[i]+2;
+  if(x+w-1>right)break;
+  for(int yy=0;yy<f->h;yy++)for(int xx=0;xx<w;xx++){
+   unsigned n=f->off[i]+yy*w+xx;unsigned a=(f->alpha[n/2]>>((n&1)*4))&15;
+   blend_pixel(x+xx-1,top+yy,c,a*17);
+  }x+=f->adv[i];
+ }
+}
 static int text_width(const char *s,int scale){
  int total=0,h=font_size(scale);
+ if(native_string(s)){const QFace *f=face_for(scale);while(*s)total+=f->adv[face_index(next_cp(&s))];return total;}
  while(*s){int i=glyph(next_cp(&s));total+=(glyphs[i].adv*h+FONT_HEIGHT-1)/FONT_HEIGHT;}
  return total;
 }
 static void label_clip(int x,int y,const char *s,uint32_t c,int scale,int right){
+ if(native_string(s)){native_label(x,y,s,c,scale,right);return;}
  int h=font_size(scale);
  while(*s&&x<right){
   int i=glyph(next_cp(&s));int sw=glyphs[i].w,w=(sw*h+FONT_HEIGHT-1)/FONT_HEIGHT;
@@ -430,13 +471,14 @@ static void label_clip(int x,int y,const char *s,uint32_t c,int scale,int right)
  }
 }
 static void label(int x,int y,const char *s,uint32_t c,int scale){label_clip(x,y,s,c,scale,W-5);}
-static uint32_t bar_bg=0x202226,bar_fg=0xffffff;
+static uint32_t bar_bg=0,bar_fg=0xffffff;
+static int bar_height(void){return classic_look(&look)?26:30;}
 static void status_header(const char *title){
- rect(0,0,W,30,bar_bg);
+ int h=bar_height();rect(0,0,W,h-1,bar_bg);rect(0,h-1,W,1,look.line);
  char clock[12]="";time_t now=time(NULL);struct tm *t=localtime(&now);
  if(t){strftime(clock,sizeof clock,"%H:%M",t);label_clip(8,6,clock,bar_fg,1,75);}
- int x=(W-text_width(title,2))/2;if(x<80)x=80;
- label_clip(x,1,title,bar_fg,2,294);
+ title_text=1;int x=(W-text_width(title,2))/2;if(x<80)x=80;
+ label_clip(x,(h-font_size(2))/2,title,bar_fg,2,294);title_text=0;
  int cap=-1;FILE *f=fopen("/sys/class/power_supply/battery/capacity","r");
  if(f){if(fscanf(f,"%d",&cap)!=1)cap=-1;fclose(f);}
  if(cap>=0&&cap<=100){
@@ -458,7 +500,7 @@ static void image(const uint8_t *p,int sw,int sh,int x,int y,int w,int h,int fac
 /* The built-in firmware Photos geometry (patch/offsets.inc) and scroll rule
  * (patch/photos.c to_tiles). Keep the existing bounded RGB preview cache. */
 enum { PH_GRID_X=1, PH_TILE_W=93, PH_TILE_H=80, PH_THUMB_W=85, PH_THUMB_H=72 };
-static int grid_top(void){return 30;}
+static int grid_top(void){return bar_height();}
 static const char *menu_items[]={"All Photos","Albums","Favorites","Recently Viewed","Slideshow","Settings","Exit"};
 static const char *option_items[]={"Resume","Slideshow","Favorite","Zoom","Rotate","Photo Info","Pause Animation"};
 static const char *sort_names[]={"Name A-Z","Newest First","Largest First","Name Z-A"};
@@ -482,12 +524,20 @@ static void draw_view_image(void){
   const uint8_t *q=p+3*((size_t)sy*sw+sx);pixel(x,y,(uint32_t)q[0]<<16|(uint32_t)q[1]<<8|q[2]);
  }
 }
+static int row_x(void){return classic_look(&look)?20:36;}
+static void selected_row(int y,int h){if(look.rounded)rounded_rect(6,y,W-12,h,h/2,accent);else rect(0,y,W,h,accent);}
+static void chevron(int y,int chosen,uint32_t c){
+ if(classic_look(&look)&&!chosen)return;
+ int half=classic_look(&look)?6:9;
+ for(int d=-half;d<=half;d++)rect(322+half-abs(d),y+d,classic_look(&look)?4:3,1,c);
+}
 static void list_row(int y,const char *text,int chosen){
- rect(7,y,W-14,40,chosen?accent:(light?0xe1e4e9:0x252932));
- label(16,y+7,text,chosen?0xffffff:fg,2);
+ if(chosen)selected_row(y,40);
+ uint32_t ink=chosen?look.pick_ink:fg;label_clip(row_x(),y+7,text,ink,2,320);
+ chevron(y+20,chosen,ink);
 }
 static void heart_badge(int x,int y){
- rect(x-8,y-8,16,16,0x171717);
+ rounded_rect(x-8,y-8,16,16,8,0x171717);
  for(int j=0;j<10;j++)for(int i=0;i<12;i++){
   int a=i-3,b=i-8,k=j-3;
   if(a*a+k*k<=10||b*b+k*k<=10||(j>=3&&abs(2*i-11)<=2*(9-j)))pixel(x-6+i,y-5+j,0xffffff);
@@ -495,7 +545,7 @@ static void heart_badge(int x,int y){
 }
 static void grid_tile(int i,int x,int y){
  int slot=i-first;
- if(i==selected)rect(x,y,PH_TILE_W,PH_TILE_H,accent);
+ if(i==selected){if(look.rounded)rounded_rect(x,y,PH_TILE_W,PH_TILE_H,7,accent);else rect(x,y,PH_TILE_W,PH_TILE_H,accent);}
  rect(x+4,y+4,PH_THUMB_W,PH_THUMB_H,0x333333);
  if(tile_state[slot]==1)image(thumbs[slot],TW,TH,x+4,y+4,PH_THUMB_W,PH_THUMB_H,1);
  if(id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(x+77,y+15);
@@ -565,11 +615,12 @@ static void render(void){
   int total=screen==MENU?7:album_count,top=screen==MENU?menu_top:album_top,choice=screen==MENU?menu_choice:album_choice;
   for(int i=0;i<6&&top+i<total;i++){
    int j=top+i,y=42+i*42;int chosen=j==choice;
-   rect(7,y,W-14,40,chosen?accent:(light?0xe1e4e9:0x252932));
+   if(chosen)selected_row(y,40);
+   uint32_t ink=chosen?look.pick_ink:fg;
    if(screen==MENU)snprintf(text,sizeof text,"%s",menu_items[j]);
    else album_name(j,text,sizeof text);
-   label(16,y+(screen==ALBUMS?0:7),text,chosen?0xffffff:fg,2);
-   if(screen==ALBUMS){snprintf(text,sizeof text,"%d PHOTOS",albums[j].end-albums[j].start);label(16,y+23,text,chosen?0xffffff:fg,1);}
+   label_clip(row_x(),y+(screen==ALBUMS?0:7),text,ink,2,320);chevron(y+20,chosen,ink);
+   if(screen==ALBUMS){snprintf(text,sizeof text,"%d PHOTOS",albums[j].end-albums[j].start);label_clip(row_x(),y+23,text,chosen?ink:look.quiet,1,320);}
   }
   if(!total)label(20,130,"NO ALBUMS",fg,2);
   return;
@@ -579,9 +630,10 @@ static void render(void){
   if(view_state==1)draw_view_image();
   else label(15,140,view_state<0?"CANNOT OPEN PHOTO":"LOADING PHOTO",0xffffff,2);
   if(info||view_state!=1){
-   rect(0,276,W,44,0x101216);snprintf(text,sizeof text,"%d / %d%s%s",selected-lo+1,hi-lo,slideshow?"  SLIDESHOW":"",zoom?"  2X":"");
-   label(8,278,text,0xffffff,1);label(8,296,basename_of(at(selected)->path),0xffffff,1);
-   if(zoom&&zoom_ready==0)label(260,280,"LOADING 2X",0xffffff,1);
+   rounded_rect(36,264,W-72,36,8,0x161616);
+   snprintf(text,sizeof text,"%d of %d  %s",selected-lo+1,hi-lo,basename_of(at(selected)->path));
+   label_clip(48,274,text,0xffffff,2,324);
+   if(zoom&&zoom_ready==0)label(260,243,"Loading 2x",0xffffff,1);
   }
   return;
  }
@@ -678,7 +730,7 @@ static void back(void){
 }
 static void input(const char *m){
  int v,x,y;char kind;
- if(sscanf(m,"w %d",&v)==1&&v>=-2000&&v<=2000){wheel-=v;int n=wheel/13;wheel%=13;move_selection(n);return;}
+ if(sscanf(m,"w %d",&v)==1&&v>=-2000&&v<=2000){wheel-=v;int step=look.wheel_step>0?look.wheel_step:13;int n=wheel/step;wheel%=step;move_selection(n);return;}
  if(sscanf(m,"k %c %d",&kind,&v)==2){
   if(v==218&&kind=='d'&&centre_down<0)centre_down=now_ms();
   if(v==218&&kind=='u'){long long held=centre_down<0?0:now_ms()-centre_down;centre_down=-1;
@@ -760,35 +812,9 @@ static int bind_socket(void){
  * colors are read from the validated copy (not an arbitrary SD text file).
  * The framebuffer app renders its own bar; no private firmware ABI calls. */
 static void theme(void){
- static const uint32_t colors[]={0x424242,0xe8123f,0x13838d,0x8c732c,0x2a6ad8,0xc45400,0x903868,0x424242,0x647f34,0x2a6ad8,0xffbbdd};
- FILE *f=fopen("/mnt/data/config.ini","r");char line[256];int ipod=0,mode=0,ac=4,theme_id=0,custom=0;
- if(f){while(fgets(line,sizeof line,f)){
-  if(line[0]=='[')ipod=!strncmp(line,"[IPOD]",6);
-  else if(ipod){int n;if(sscanf(line,"LIGHT=%d",&n)==1)mode=n;else if(sscanf(line,"ACCENT=%d",&n)==1)ac=n;
-   else if(sscanf(line,"THEME=%d",&n)==1)theme_id=n;else if(!strncmp(line,"THEME_ID=",9)&&line[9]&&line[9]!='\n'&&line[9]!='\r')custom=1;}
- }fclose(f);}
- time_t now=time(NULL);struct tm *t=localtime(&now);light=mode==1||(mode==2&&t&&t->tm_hour>=7&&t->tm_hour<19);
- bg=light?0xf4f4f4:0x17191d;fg=light?0x161616:0xffffff;bar_bg=light?0xe8e8e8:0x222429;bar_fg=fg;
- accent=colors[ac>=0&&ac<11?ac:4];if(ac==10)accent=0xc96396;
- /* Modern and Minimal can accept card colors; Classic uses its built-in palette.
-  * Read recognized color lines only, with finite size and an end marker. */
- if(theme_id==0||theme_id==1){
-  f=fopen(custom?"/mnt/data/q2pod-theme.pick":"/mnt/data/q2pod-theme","r");
-  if(f){
-   uint32_t a=accent,b=bg,c=fg,d=bar_bg,e=bar_fg;int valid=0,first_line=1;
-   for(int k=0;k<256&&fgets(line,sizeof line,f);k++){
-    if(first_line){first_line=0;if(strncmp(line,"q2theme 1",9))break;continue;}
-    unsigned v;
-    if(sscanf(line,"accent #%6x",&v)==1)a=v;
-    else if(sscanf(line,"color bg #%6x",&v)==1)b=v;
-    else if(sscanf(line,"color text #%6x",&v)==1)c=v;
-    else if(sscanf(line,"color bar #%6x",&v)==1)d=v;
-    else if(sscanf(line,"color bar-text #%6x",&v)==1)e=v;
-    else if(!strcmp(line,"end\n")||!strcmp(line,"end\r\n")||!strcmp(line,"end")){valid=1;break;}
-   }
-   fclose(f);if(valid){accent=a;bg=b;fg=c;bar_bg=d;bar_fg=e;}
-  }
- }
+ time_t now=time(NULL);struct tm *t=localtime(&now);
+ look=read_look("/mnt/data/config.ini","/mnt/data/q2pod-theme",getenv("Q2_POPUP"),t?t->tm_hour:12);
+ light=look.light;bg=look.page;fg=look.ink;accent=look.pick;bar_bg=look.bar;bar_fg=look.ink;
 }
 static int preview(const char *path,const char *output,int thumb){
  static uint8_t pixels[W*H*3];int w=thumb?TW:W,h=thumb?TH:H;

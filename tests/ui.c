@@ -27,6 +27,9 @@ int main(void){
  back();back();menu_choice=1;choose();assert(screen==ALBUMS);choose();assert(hi==2);
  back();back();menu_choice=0;choose();assert(screen==GRID);
  assert(PH_TILE_W==93&&PH_TILE_H==80&&PH_THUMB_W==85&&PH_THUMB_H==72);
+ for(int t=0;t<4;t++){look.theme=t;look.rounded=t==0;render();}
+ FILE *cfg=fopen(state,"w");assert(cfg);fputs("[IPOD]\nTHEME=2\nACCENT=4\nLIGHT=1\nROUNDED=1\n[Q2POD]\nWHEELSENSITIVITY=100\n",cfg);fclose(cfg);
+ Look l=read_look(state,NULL,NULL,12);assert(l.theme==MODERN&&l.light&&l.rounded&&l.pick==0x2a6ad8&&l.wheel_step==6);
  selected=1;memset(tile_state,1,sizeof tile_state);switch_layout();assert(saved.layout==1);
  render();move_selection(1);render();input("t d 187 150");input("t u 187 150");assert(screen==VIEW);
  back();assert(screen==GRID&&saved.layout==1);back();assert(state_save());saved.layout=0;saved.nfav=0;saved.nrecent=0;state_load();assert(saved.nfav==1&&saved.nrecent==1&&saved.layout==1);
