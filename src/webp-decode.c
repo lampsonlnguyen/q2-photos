@@ -8,14 +8,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static int scale(const uint8_t *rgba,unsigned sw,unsigned sh,uint8_t *dst,int w,int h){
+#include "metadata.h"
+static int scale(const uint8_t *rgba,unsigned sw,unsigned sh,uint8_t *dst,int w,int h,unsigned o){
  if(!sw||!sh||(uint64_t)sw*sh>4000000)return 0;
- memset(dst,0,(size_t)w*h*3);int dw=w,dh=(int)((uint64_t)sh*w/sw);
- if(dh>h){dh=h;dw=(int)((uint64_t)sw*h/sh);}
+ memset(dst,0,(size_t)w*h*3);unsigned rw=o>=5?sh:sw,rh=o>=5?sw:sh;int dw=w,dh=(int)((uint64_t)rh*w/rw);
+ if(dh>h){dh=h;dw=(int)((uint64_t)rw*h/rh);}
  if(dw<1)dw=1;
  if(dh<1)dh=1;
  for(int y=0;y<dh;y++)for(int x=0;x<dw;x++){
-  const uint8_t *p=rgba+4*((size_t)((uint64_t)y*sh/dh)*sw+(uint64_t)x*sw/dw);
+  unsigned u=(unsigned)((uint64_t)x*rw/dw),v=(unsigned)((uint64_t)y*rh/dh),sx=o>=5?v:u,sy=o>=5?u:v;
+  if(o==2||o==3||o==7||o==8)sx=sw-1-sx;
+  if(o==3||o==4||o==6||o==7)sy=sh-1-sy;
+  const uint8_t *p=rgba+4*((size_t)sy*sw+sx);
   uint8_t *q=dst+3*((size_t)(y+(h-dh)/2)*w+x+(w-dw)/2);
   for(int k=0;k<3;k++)q[k]=(uint8_t)(p[k]*p[3]/255);
  }
@@ -42,11 +46,12 @@ int main(int argc,char **argv){
  WebPAnimInfo info;if(!WebPAnimDecoderGetInfo(dec,&info)||!info.canvas_width||!info.canvas_height||
  (uint64_t)info.canvas_width*info.canvas_height>4000000)goto end;
  out=stream?stdout:fopen(argv[2],"wb");if(!out)goto end;
+ unsigned orientation=metadata(argv[1]).orientation;
  int prev=0,total=0;
  while(WebPAnimDecoderHasMoreFrames(dec)){
   uint8_t *rgba=NULL;int timestamp=0;
   if(!WebPAnimDecoderGetNext(dec,&rgba,&timestamp)||!rgba||
-     !scale(rgba,info.canvas_width,info.canvas_height,pixels,w,h))goto end;
+     !scale(rgba,info.canvas_width,info.canvas_height,pixels,w,h,orientation))goto end;
   int duration=timestamp-prev;prev=timestamp;
   int frames=stream?(duration<100?1:duration>10000?100:(duration+50)/100):1;
   for(int n=0;n<frames;n++){

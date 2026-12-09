@@ -4,7 +4,7 @@ Experimental native C gallery for Shanling Q2 Pod. No Go, Java, SDL, or bundled 
 
 ## Installation
 
-Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The app folder is .qphotos (not .photos, which belongs to firmware caching). Open Photos in the Library. This is a development build until hardware validation.
+Host build tools: clang, lld, cmake, git, Python 3 with Pillow, DejaVu Sans, zip. Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The app folder is .qphotos (not .photos, which belongs to firmware caching). Open Photos in the Library. This is a development build until hardware validation.
 
 ## Initial features
 
@@ -20,4 +20,4 @@ RGB565/RG565 (little-endian), RGB565BE, RGB8888/RGBX8888 (RGBX byte order), RGBA
 
 ## Tests and remaining work
 
-`make check` runs host scanning and format smoke tests. `make` builds the Q2 card ZIP. The current implementation has no multilingual font, full EXIF information panel, or full Q2 theme integration. Startup scanning is cooperative and cancellable; browsing begins after indexing. Zoom decodes a bounded 750x640 preview, not the full source. Next: validate hardware, provision HEIC decoder, native theme integration, and measure RAM/CPU. See docs/research.md.
+`make check` runs host scanning and format smoke tests. `make` builds the Q2 card ZIP. The viewer reads common image dimensions and JPEG EXIF camera/date/orientation, supports a compact Latin/Vietnamese font subset, follows built-in light/auto and accent settings, and draws its own clock/battery status bar. It is not a native AWTK widget, and CJK glyphs and complete theme-specific layout are not yet implemented. Startup scanning is cooperative and cancellable; browsing begins after indexing. Zoom decodes a bounded 750x640 preview, not the full source. Next: validate hardware, provision HEIC decoder, complete theme fidelity, and measure RAM/CPU. See docs/research.md.

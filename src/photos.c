@@ -22,6 +22,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "metadata.h"
 
 enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_BYTES=4*1024*1024 };
 #define SOCKET_PATH "/tmp/q2-qphotos.input.sock"
@@ -193,13 +194,13 @@ static void cache_open(const char *path){
 static int cache_read(uint64_t key,uint8_t *pixels){
  if(!cache||!key)return 0;
  uint64_t head[4];if(fseek(cache,cache_offset(key),SEEK_SET)||fread(head,1,sizeof head,cache)!=sizeof head||
- head[0]!=UINT64_C(0x5150484f544f0002)||head[1]!=key||head[3]!=(uint64_t)CACHE_PIXELS||
+ head[0]!=UINT64_C(0x5150484f544f0003)||head[1]!=key||head[3]!=(uint64_t)CACHE_PIXELS||
  fread(pixels,1,CACHE_PIXELS,cache)!=CACHE_PIXELS){clearerr(cache);return 0;}
  return head[2]==hash_bytes(UINT64_C(14695981039346656037),pixels,CACHE_PIXELS);
 }
 static void cache_write(uint64_t key,const uint8_t *pixels){
  if(!cache||!key)return;
- uint64_t head[4]={UINT64_C(0x5150484f544f0002),key,hash_bytes(UINT64_C(14695981039346656037),pixels,CACHE_PIXELS),CACHE_PIXELS};
+ uint64_t head[4]={UINT64_C(0x5150484f544f0003),key,hash_bytes(UINT64_C(14695981039346656037),pixels,CACHE_PIXELS),CACHE_PIXELS};
  uint64_t invalid=0;long off=cache_offset(key);
  if(fseek(cache,off,SEEK_SET)||fwrite(&invalid,1,sizeof invalid,cache)!=sizeof invalid||fflush(cache)||
  fseek(cache,off+CACHE_HEADER,SEEK_SET)||fwrite(pixels,1,CACHE_PIXELS,cache)!=CACHE_PIXELS||fflush(cache)||
@@ -278,9 +279,14 @@ static int start_job(const char *path,int index,int w,int h){
   struct rlimit lim={96*1024*1024,96*1024*1024};(void)setrlimit(RLIMIT_AS,&lim);
 #endif
   if(fmt)_exit(raw_decode(path,fmt,rw,rh,w,h,temp));
-  char filter[180],ww[16],hh[16];
+  char filter[240],ww[16],hh[16],low[8];
+  Metadata md=metadata(path);int jpeg=eq(ext(path),"jpg")||eq(ext(path),"jpeg")||eq(ext(path),"jpe")||eq(ext(path),"jfif");
+  int reduce=0;if(jpeg&&md.jpeg_dct&&md.w&&md.h){unsigned largest=md.w>md.h?md.w:md.h;unsigned target=w>h?(unsigned)w:(unsigned)h;
+   while(reduce<3&&largest/2>=target*2){largest/=2;reduce++;}}
+  snprintf(low,sizeof low,"%d",reduce);
+  static const char *orient[]={"","","hflip,","hflip,vflip,","vflip,","transpose=clock,hflip,","transpose=clock,","transpose=clock,vflip,","transpose=cclock,"};
   snprintf(ww,sizeof ww,"%d",w);snprintf(hh,sizeof hh,"%d",h);
-  snprintf(filter,sizeof filter,"scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1",w,h,w,h);
+  snprintf(filter,sizeof filter,"%sscale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1",jpeg?orient[md.orientation]:"",w,h,w,h);
   if(eq(ext(path),"webp")&&access(webp_helper(),X_OK)==0)execl(webp_helper(),webp_helper(),path,temp,ww,hh,(char*)NULL);
   if(is_heif(path)){
 #ifdef HOST
@@ -295,6 +301,7 @@ static int start_job(const char *path,int index,int w,int h){
 #else
   const char *ff="/usr/bin/ffmpeg";
 #endif
+  if(jpeg)execl(ff,ff,"-nostdin","-v","error","-y","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-noautorotate","-lowres",low,"-i",path,"-an","-sn","-dn","-frames:v","1","-vf",filter,"-f","rawvideo","-pix_fmt","rgb24","-threads","1",temp,(char*)NULL);
   execl(ff,ff,"-nostdin","-v","error","-y","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-i",path,"-an","-sn","-dn","-frames:v","1","-vf",filter,"-f","rawvideo","-pix_fmt","rgb24","-threads","1",temp,(char*)NULL);
   _exit(127);
  }
@@ -380,26 +387,52 @@ static uint32_t *fbmem;static unsigned stride;
 static uint32_t fg=0xffffff,bg=0x17191d,accent=0x3276da;
 static void pixel(int x,int y,uint32_t rgb){if((unsigned)x<W&&(unsigned)y<H)fbmem[(size_t)x*stride+H-1-y]=0xff000000u|rgb;}
 static void rect(int x,int y,int w,int h,uint32_t rgb){for(int i=x;i<x+w;i++)for(int j=y;j<y+h;j++)pixel(i,j,rgb);}
-static const uint8_t letters[36][5]={
- {126,9,9,9,126},{127,73,73,73,54},{62,65,65,65,34},{127,65,65,34,28},{127,73,73,73,65},{127,9,9,9,1},
- {62,65,73,73,122},{127,8,8,8,127},{0,65,127,65,0},{32,64,65,63,1},{127,8,20,34,65},{127,64,64,64,64},
- {127,2,12,2,127},{127,4,8,16,127},{62,65,65,65,62},{127,9,9,9,6},{62,65,81,33,94},{127,9,25,41,70},
- {70,73,73,73,49},{1,1,127,1,1},{63,64,64,64,63},{31,32,64,32,31},{63,64,56,64,63},{99,20,8,20,99},
- {7,8,112,8,7},{97,81,73,69,67},{62,81,73,69,62},{0,66,127,64,0},{66,97,81,73,70},{33,65,69,75,49},
- {24,20,18,127,16},{39,69,69,69,57},{60,74,73,73,48},{1,113,9,5,3},{54,73,73,73,54},{6,73,73,41,30}};
-static void label(int x,int y,const char *s,uint32_t c,int scale){
- for(;*s&&x+6*scale<W;s++){
-  unsigned ch=(unsigned char)*s;if(ch>=128){if((ch&0xc0)==0x80)continue;ch='?';}
-  ch=(unsigned)toupper((int)ch);const uint8_t *g=NULL;
-  if(ch>='A'&&ch<='Z')g=letters[ch-'A'];else if(ch>='0'&&ch<='9')g=letters[26+ch-'0'];
-  uint8_t other[5]={0,0,0,0,0};
-  if(!g){if(ch=='.')other[2]=64;else if(ch=='-')other[1]=other[2]=other[3]=8;
-   else if(ch==':' )other[2]=36;else if(ch=='/' ){other[0]=64;other[1]=32;other[2]=16;other[3]=8;other[4]=4;}
-   else if(ch!=' '){other[0]=2;other[1]=1;other[2]=81;other[3]=9;other[4]=6;}
-   g=other;
+#include "font-generated.h"
+static unsigned next_cp(const char **p){
+ const unsigned char *s=(const unsigned char*)*p;unsigned c=*s++;
+ if(c>=0xc2&&c<=0xf4){
+  unsigned k=c<0xe0?1:c<0xf0?2:3;c&=k==1?31:k==2?15:7;
+  while(k--){if((*s&0xc0)!=0x80){*p=(const char*)s;return '?';}c=c<<6|(*s++&63);}
+ }else if(c>=128)c='?';
+ *p=(const char*)s;return c;
+}
+static int glyph(unsigned cp){
+ int lo=0,hi=(int)(sizeof glyphs/sizeof *glyphs);
+ while(lo<hi){int m=(lo+hi)/2;if(glyphs[m].cp<cp)lo=m+1;else hi=m;}
+ return lo<(int)(sizeof glyphs/sizeof *glyphs)&&glyphs[lo].cp==cp?lo:'?'-32;
+}
+static int font_size(int scale){return scale==2?FONT_HEIGHT:15;}
+static int text_width(const char *s,int scale){
+ int total=0,h=font_size(scale);
+ while(*s){int i=glyph(next_cp(&s));total+=(glyphs[i].adv*h+FONT_HEIGHT-1)/FONT_HEIGHT;}
+ return total;
+}
+static void label_clip(int x,int y,const char *s,uint32_t c,int scale,int right){
+ int h=font_size(scale);
+ while(*s&&x<right){
+  int i=glyph(next_cp(&s));int sw=glyphs[i].w,w=(sw*h+FONT_HEIGHT-1)/FONT_HEIGHT;
+  if(x+w>right)break;
+  for(int yy=0;yy<h;yy++)for(int xx=0;xx<w;xx++){
+   unsigned bit=(unsigned)(yy*FONT_HEIGHT/h)*sw+(unsigned)(xx*sw/w);
+   if(glyph_pixels[glyphs[i].off+bit/8]&(1u<<(bit%8)))pixel(x+xx,y+yy,c);
   }
-  for(int a=0;a<5;a++)for(int b=0;b<7;b++)if(g[a]&(1<<b))rect(x+a*scale,y+b*scale,scale,scale,c);
-  x+=6*scale;
+  x+=(glyphs[i].adv*h+FONT_HEIGHT-1)/FONT_HEIGHT;
+ }
+}
+static void label(int x,int y,const char *s,uint32_t c,int scale){label_clip(x,y,s,c,scale,W-5);}
+static uint32_t bar_bg=0x202226,bar_fg=0xffffff;
+static void status_header(const char *title){
+ rect(0,0,W,30,bar_bg);
+ char clock[12]="";time_t now=time(NULL);struct tm *t=localtime(&now);
+ if(t){strftime(clock,sizeof clock,"%H:%M",t);label_clip(8,6,clock,bar_fg,1,75);}
+ int x=(W-text_width(title,2))/2;if(x<80)x=80;
+ label_clip(x,1,title,bar_fg,2,294);
+ int cap=-1;FILE *f=fopen("/sys/class/power_supply/battery/capacity","r");
+ if(f){if(fscanf(f,"%d",&cap)!=1)cap=-1;fclose(f);}
+ if(cap>=0&&cap<=100){
+  char b[8];snprintf(b,sizeof b,"%d%%",cap);
+  label_clip(296,6,b,bar_fg,1,343);
+  rect(344,7,25,14,bar_fg);rect(346,9,21,10,bar_bg);rect(346,9,21*cap/100,10,bar_fg);rect(369,11,3,6,bar_fg);
  }
 }
 static void image(const uint8_t *p,int sw,int sh,int x,int y,int w,int h,int factor){
@@ -437,21 +470,24 @@ static void draw_view_image(void){
 }
 static void list_row(int y,const char *text,int chosen){
  rect(7,y,W-14,40,chosen?accent:(light?0xe1e4e9:0x252932));
- label(16,y+12,text,chosen?0xffffff:fg,2);
+ label(16,y+7,text,chosen?0xffffff:fg,2);
 }
 static void render(void){
  char text[160];rect(0,0,W,H,screen==VIEW?0:bg);
- if(scanning){label(10,10,"PHOTOS",fg,2);snprintf(text,sizeof text,"SCANNING: %d PHOTOS",count);label(12,135,text,fg,2);label(12,170,"RETURN TO CANCEL",fg,1);return;}
+ if(scanning){status_header("Photos");snprintf(text,sizeof text,"SCANNING: %d PHOTOS",count);label(12,135,text,fg,2);label(12,170,"RETURN TO CANCEL",fg,1);return;}
  if(screen==OPTIONS||screen==SETTINGS||screen==DETAILS){
-  label(10,10,screen==OPTIONS?"PHOTO OPTIONS":screen==SETTINGS?"SETTINGS":"PHOTO INFO",fg,2);
+  status_header(screen==OPTIONS?"Photo Options":screen==SETTINGS?"Settings":"Photo Info");
   if(screen==DETAILS){
    Photo *p=at(selected);label(10,48,basename_of(p->path),fg,1);
    snprintf(text,sizeof text,"FORMAT: %s",ext(p->path));label(10,82,text,fg,2);
    snprintf(text,sizeof text,"SIZE: %lld KB",(long long)(p->size/1024));label(10,115,text,fg,2);
    time_t stamp=(time_t)p->mtime;struct tm *tm=localtime(&stamp);
    if(tm){strftime(text,sizeof text,"%Y-%m-%d %H:%M",tm);label(10,148,text,fg,2);}
-   unsigned rw,rh;const char *fmt=raw_format(p->path);
-   if(fmt&&raw_size(p->path,fmt,&rw,&rh)){snprintf(text,sizeof text,"%u X %u",rw,rh);label(10,181,text,fg,2);}
+   Metadata md=metadata(p->path);const char *fmt=raw_format(p->path);
+   if(fmt)(void)raw_size(p->path,fmt,&md.w,&md.h);
+   if(md.w&&md.h){snprintf(text,sizeof text,"%u X %u",md.w,md.h);label(10,181,text,fg,2);}
+   if(md.camera[0])label(10,216,md.camera,fg,1);
+   if(md.date[0])label(10,238,md.date,fg,1);
    label(10,275,"RETURN TO PHOTO",fg,1);return;
   }
   if(screen==OPTIONS){for(int row=0;row<6&&option_top+row<7;row++){
@@ -469,40 +505,38 @@ static void render(void){
   return;
  }
  if(screen==MENU||screen==ALBUMS){
-  label(10,10,screen==MENU?"PHOTOS":"ALBUMS",fg,2);
-  snprintf(text,sizeof text,"%d %s",screen==MENU?count:album_count,screen==MENU?"PHOTOS":"FOLDERS");
-  label(225,14,text,fg,1);
+  status_header(screen==MENU?"Photos":"Albums");
   int total=screen==MENU?7:album_count,top=screen==MENU?menu_top:album_top,choice=screen==MENU?menu_choice:album_choice;
   for(int i=0;i<6&&top+i<total;i++){
    int j=top+i,y=42+i*42;int chosen=j==choice;
    rect(7,y,W-14,40,chosen?accent:(light?0xe1e4e9:0x252932));
    if(screen==MENU)snprintf(text,sizeof text,"%s",menu_items[j]);
    else album_name(j,text,sizeof text);
-   label(16,y+8,text,chosen?0xffffff:fg,2);
-   if(screen==ALBUMS){snprintf(text,sizeof text,"%d PHOTOS",albums[j].end-albums[j].start);label(16,y+26,text,chosen?0xffffff:fg,1);}
+   label(16,y+(screen==ALBUMS?0:7),text,chosen?0xffffff:fg,2);
+   if(screen==ALBUMS){snprintf(text,sizeof text,"%d PHOTOS",albums[j].end-albums[j].start);label(16,y+23,text,chosen?0xffffff:fg,1);}
   }
   if(!total)label(20,130,"NO ALBUMS",fg,2);
   return;
  }
- if(hi<=lo){label(12,12,"PHOTOS",fg,2);label(20,125,"NO PHOTOS FOUND",fg,2);label(20,170,"RETURN TO EXIT",fg,1);return;}
+ if(hi<=lo){status_header("Photos");label(20,125,"NO PHOTOS FOUND",fg,2);label(20,170,"RETURN TO EXIT",fg,1);return;}
  if(view){
   if(view_state==1)draw_view_image();
   else label(15,140,view_state<0?"CANNOT OPEN PHOTO":"LOADING PHOTO",0xffffff,2);
   if(info||view_state!=1){
    rect(0,276,W,44,0x101216);snprintf(text,sizeof text,"%d / %d%s%s",selected-lo+1,hi-lo,slideshow?"  SLIDESHOW":"",zoom?"  2X":"");
-   label(8,280,text,0xffffff,1);label(8,295,basename_of(at(selected)->path),0xffffff,1);
+   label(8,278,text,0xffffff,1);label(8,296,basename_of(at(selected)->path),0xffffff,1);
    if(zoom&&zoom_ready==0)label(260,280,"LOADING 2X",0xffffff,1);
   }
   return;
  }
- label(8,9,"PHOTOS",fg,2);snprintf(text,sizeof text,"%d / %d%s",selected-lo+1,hi-lo,truncated?"+":"");label(230,12,text,fg,1);
+ snprintf(text,sizeof text,"%d / %d%s",selected-lo+1,hi-lo,truncated?"+":"");status_header(text);
  for(int i=0;i<SLOTS&&first+i<hi;i++){
   int x=5+(i%COLS)*93,y=36+(i/COLS)*81;
   rect(x-2,y-2,TW+4,TH+4,first+i==selected?accent:bg);rect(x,y,TW,TH,0x333740);
   if(tile_state[i]==1)image(thumbs[i],TW,TH,x,y,TW,TH,1);
   else label(x+6,y+32,tile_state[i]<0?"ERROR":"...",0xffffff,1);
  }
- rect(0,282,W,38,bg);label(8,285,basename_of(at(selected)->path),fg,1);label(8,303,"CENTRE OPEN / RETURN BACK",fg,1);
+ rect(0,282,W,38,bg);label(8,283,basename_of(at(selected)->path),fg,1);label(8,301,"Centre: Open  /  Return: Back",fg,1);
 }
 static void reset_view(void){cancel_job();animation_stop();anim_disabled=anim_finished=0;view_state=0;zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();}
 static int wrap(int x,int n){if(n<=0)return 0;x%=n;return x<0?x+n:x;}
@@ -650,10 +684,39 @@ static int bind_socket(void){
  }
  if(bind(fd,(struct sockaddr*)&addr,sizeof addr)){close(fd);return -1;}return fd;
 }
+/* Match firmware's persisted light/auto and accent settings. Card theme
+ * colors are read from the validated copy (not an arbitrary SD text file).
+ * The framebuffer app renders its own bar; no private firmware ABI calls. */
 static void theme(void){
- FILE *f=fopen("/mnt/data/config.ini","r");char line[128];int ipod=0;
- if(f){while(fgets(line,sizeof line,f)){if(line[0]=='[')ipod=!strncmp(line,"[IPOD]",6);else if(ipod&&!strncmp(line,"LIGHT=1",7))light=1;}fclose(f);}
- if(light){bg=0xeef0f3;fg=0x15171a;accent=0x236ac4;}
+ static const uint32_t colors[]={0x424242,0xe8123f,0x13838d,0x8c732c,0x2a6ad8,0xc45400,0x903868,0x424242,0x647f34,0x2a6ad8,0xffbbdd};
+ FILE *f=fopen("/mnt/data/config.ini","r");char line[256];int ipod=0,mode=0,ac=4,theme_id=0,custom=0;
+ if(f){while(fgets(line,sizeof line,f)){
+  if(line[0]=='[')ipod=!strncmp(line,"[IPOD]",6);
+  else if(ipod){int n;if(sscanf(line,"LIGHT=%d",&n)==1)mode=n;else if(sscanf(line,"ACCENT=%d",&n)==1)ac=n;
+   else if(sscanf(line,"THEME=%d",&n)==1)theme_id=n;else if(!strncmp(line,"THEME_ID=",9)&&line[9]&&line[9]!='\n'&&line[9]!='\r')custom=1;}
+ }fclose(f);}
+ time_t now=time(NULL);struct tm *t=localtime(&now);light=mode==1||(mode==2&&t&&t->tm_hour>=7&&t->tm_hour<19);
+ bg=light?0xf4f4f4:0x17191d;fg=light?0x161616:0xffffff;bar_bg=light?0xe8e8e8:0x222429;bar_fg=fg;
+ accent=colors[ac>=0&&ac<11?ac:4];if(ac==10)accent=0xc96396;
+ /* Modern and Minimal can accept card colors; Classic uses its built-in palette.
+  * Read recognized color lines only, with finite size and an end marker. */
+ if(theme_id==0||theme_id==1){
+  f=fopen(custom?"/mnt/data/q2pod-theme.pick":"/mnt/data/q2pod-theme","r");
+  if(f){
+   uint32_t a=accent,b=bg,c=fg,d=bar_bg,e=bar_fg;int valid=0,first_line=1;
+   for(int k=0;k<256&&fgets(line,sizeof line,f);k++){
+    if(first_line){first_line=0;if(strncmp(line,"q2theme 1",9))break;continue;}
+    unsigned v;
+    if(sscanf(line,"accent #%6x",&v)==1)a=v;
+    else if(sscanf(line,"color bg #%6x",&v)==1)b=v;
+    else if(sscanf(line,"color text #%6x",&v)==1)c=v;
+    else if(sscanf(line,"color bar #%6x",&v)==1)d=v;
+    else if(sscanf(line,"color bar-text #%6x",&v)==1)e=v;
+    else if(!strcmp(line,"end\n")||!strcmp(line,"end\r\n")||!strcmp(line,"end")){valid=1;break;}
+   }
+   fclose(f);if(valid){accent=a;bg=b;fg=c;bar_bg=d;bar_fg=e;}
+  }
+ }
 }
 static int preview(const char *path,const char *output,int thumb){
  static uint8_t pixels[W*H*3];int w=thumb?TW:W,h=thumb?TH:H;
@@ -672,6 +735,7 @@ write:;
 int main(int argc,char **argv){
  signal(SIGINT,stop_signal);signal(SIGTERM,stop_signal);
 #ifdef HOST
+ if(argc==3&&!strcmp(argv[1],"--metadata")){Metadata md=metadata(argv[2]);printf("%u %u %u\n%s\n%s\n",md.w,md.h,md.orientation,md.camera,md.date);return 0;}
  if(argc==4&&!strcmp(argv[1],"--animation-check")){
   if(!animation_start(argv[2]))return 1;
   FILE *f=fopen(argv[3],"wb");if(!f){animation_stop();return 1;}
@@ -702,12 +766,13 @@ int main(int argc,char **argv){
  void *map=mmap(NULL,f.smem_len,PROT_READ|PROT_WRITE,MAP_SHARED,fb,0);
  if(map==MAP_FAILED){close(fb);close(input_fd);unlink(SOCKET_PATH);return 1;}
  stride=f.line_length/4;fbmem=(uint32_t*)map+(size_t)v.yoffset*stride;theme();
- rect(0,0,W,H,bg);label(12,12,"PHOTOS",fg,2);label(12,130,"SCANNING CARD...",fg,2);
+ rect(0,0,W,H,bg);status_header("Photos");label(12,130,"Scanning card...",fg,2);
  state_load();scan_begin(root);
  cache_open("/mnt/mmc/.qphotos/thumbs-v2.bin");
  if(cache)fcntl(fileno(cache),F_SETFD,FD_CLOEXEC);
- int dirty=1;
+ int dirty=1;long long status_at=now_ms()+30000;
  while(!stopping){
+  if(screen!=VIEW&&now_ms()>=status_at){theme();dirty=1;status_at=now_ms()+30000;}
   if(scanning){scan_slice();dirty=1;if(!scanning){if(count)qsort(photos,count,sizeof *photos,compare);make_albums();}}
   else if(count){if(update_decode())dirty=1;if(update_animation())dirty=1;}
   if(screen==VIEW&&slideshow&&view_state&&now_ms()>=next_slide){
@@ -718,7 +783,7 @@ int main(int argc,char **argv){
   if(screen==GRID&&!pending)for(int i=0;i<SLOTS&&first+i<hi;i++)if(!tile_state[i])pending=1;
   if(screen==VIEW&&(!view_state||(zoom&&zoomshot&&!zoom_ready&&view_state==1)))pending=1;
   struct pollfd p={input_fd,POLLIN,0};
-  int r=poll(&p,1,scanning?1:anim.fd>=0?20:pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:-1);
+  int r=poll(&p,1,scanning?1:anim.fd>=0?20:pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:screen==VIEW?-1:30000);
   if(r>0&&(p.revents&POLLIN)){
    char msg[80];ssize_t n=recv(input_fd,msg,sizeof msg-1,0);if(n>0){msg[n]=0;input(msg);dirty=1;}
   }else if(r<0&&errno!=EINTR)break;
