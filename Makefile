@@ -8,7 +8,7 @@ LIBS = $(SYSROOT)/lib/libc.so.6 $(SYSROOT)/lib/libgcc_s.so.1 $(SYSROOT)/lib/ld-l
 all: dist/q2-photos.zip
 build/font-generated.h: tools/font.py
 	python3 tools/font.py
-build/photos.o: build/font-generated.h src/metadata.h
+build/photos.o: build/font-generated.h src/metadata.h src/qoi.h
 build/%.o: src/%.c
 	mkdir -p build
 	$(Q2_CC) $(Q2_FLAGS) -Ibuild -c $< -o $@
@@ -33,14 +33,14 @@ $(CARD)/heif-first: src/heif-first.c src/crt-heic.c src/heic-compat.c tools/buil
 	Q2_SYSROOT="$(SYSROOT)" bash tools/build-heic-q2.sh
 dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app $(CARD)/art.stamp $(CARD)/LICENSE $(CARD)/FONT-LICENSE $(CARD)/webp-decode $(CARD)/heif-first
 	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app .qphotos/icon.png .qphotos/icon-40.png .qphotos/pane.png .qphotos/LICENSE .qphotos/FONT-LICENSE .qphotos/webp-decode .qphotos/LICENSE-webp .qphotos/PATENTS-webp .qphotos/heif-first .qphotos/LICENSE-libheif .qphotos/LICENSE-libde265
-build/photos-host: src/photos.c src/metadata.h build/font-generated.h
+build/photos-host: src/photos.c src/qoi.h src/metadata.h build/font-generated.h
 	mkdir -p build
 	$(CC) -Ibuild -DHOST -O2 -std=gnu11 -Wall -Wextra -o $@ $<
 build/heif-first-host: src/heif-first.c
 	mkdir -p build
 	$(CC) -O2 -Wall -Wextra -o $@ $< $$(pkg-config --cflags --libs libheif)
 heif-q2: $(CARD)/heif-first
-build/ui-test: tests/ui.c src/photos.c src/metadata.h build/font-generated.h
+build/ui-test: tests/ui.c src/photos.c src/qoi.h src/metadata.h build/font-generated.h
 	mkdir -p build
 	$(CC) -Ibuild -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -o $@ $<
 build/webp-decode-host: src/webp-decode.c src/metadata.h
@@ -52,6 +52,7 @@ check: build/photos-host build/ui-test build/webp-decode-host
 	python3 tests/cache_raw.py
 	python3 tests/animation.py
 	python3 tests/metadata.py
+	python3 tests/qoi.py
 clean:
 	rm -rf build dist
 .PHONY: all check clean heif-q2

@@ -4,7 +4,7 @@ Experimental native C gallery for Shanling Q2 Pod. No Go, Java, SDL, or bundled 
 
 ## Installation
 
-Host build tools: clang, lld, cmake, git, MIPS cross C++ headers/compiler, Python 3 with Pillow, DejaVu Sans, zip. Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The app folder is .qphotos (not .photos, which belongs to firmware caching). Open Photos in the Library. This is a development build until hardware validation.
+Host build tools: clang, lld, cmake, git, MIPS cross C++ headers/compiler, Python 3 with Pillow, DejaVu Sans, zip. Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The app folder is .qphotos (not .photos, which belongs to firmware caching). Install the beta manually: the repository's q2-photos name maps to the firmware-reserved photos App Store ID. Never rename .qphotos to .photos. Open Photos in the Library. This is a development build until hardware validation.
 
 ## Initial features
 
@@ -14,7 +14,7 @@ The home menu offers All Photos, Albums, Favorites, Recently Viewed, Slideshow, 
 
 ## Format support
 
-JPEG/JPG/JFIF, PNG, GIF, WebP, BMP, TIFF, ICO, PPM/PGM/PBM, TGA and QOI are recognized. Actual decoding depends on firmware FFmpeg; GIF and animated WebP play in the viewer at up to 10 fps. WebP uses a separate pinned C decoder; the main gallery does not link it. Grid previews and zoom use the first image. Pause animation from the viewer options. No promise of QOI on FFmpeg 4.2. HEIC/HEIF/HIF use the bundled, separate libheif + libde265 helper. The helper displays only the primary still image (including multi-image HEIF), uses appropriate embedded previews when available, and can sample independent grid tiles without assembling the whole source image. No Live Photo video. Its C entry point invokes pinned external C++ codec libraries; the main gallery remains C. AVIF is indexed but not currently decoded by this HEVC-only helper. Physical HEIC hardware performance is not yet verified.
+JPEG/JPG/JFIF, PNG, GIF, WebP, BMP, TIFF, ICO, PPM/PGM/PBM, TGA and QOI are recognized. Actual decoding depends on firmware FFmpeg; GIF and animated WebP play in the viewer at up to 10 fps. WebP uses a separate pinned C decoder; the main gallery does not link it. Grid previews and zoom use the first image. Pause animation from the viewer options. QOI uses a native streaming C decoder. HEIC/HEIF/HIF use the bundled, separate libheif + libde265 helper. The helper displays only the primary still image (including multi-image HEIF), uses appropriate embedded previews when available, and can sample independent grid tiles without assembling the whole source image. No Live Photo video. Its C entry point invokes pinned external C++ codec libraries; the main gallery remains C. AVIF is indexed but not currently decoded by this HEVC-only helper. Physical HEIC hardware performance is not yet verified.
 
 RGB565/RG565 (little-endian), RGB565BE, RGB8888/RGBX8888 (RGBX byte order), RGBA8888/RG8888 (RGBA byte order), BGRA8888 and RGB888/RGB24 use raw dimensions from the filename (`photo_375x320.rgb565`) or a sidecar `photo.rgb565.size` containing `375 320`. Exact byte length required; dimensions are not guessed. Raw formats use the native row-at-a-time C decoder, not FFmpeg.
 

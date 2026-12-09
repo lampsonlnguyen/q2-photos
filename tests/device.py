@@ -1,6 +1,7 @@
 """Run the actual MIPS executables and firmware FFmpeg, not host substitutes."""
 import os, pathlib, subprocess, tempfile
 from PIL import Image
+from heif_grid import make_grid
 
 root=pathlib.Path.cwd()
 sysroot=pathlib.Path(os.environ.get("Q2_SYSROOT",str(pathlib.Path.home()/".cache/q2/sysroot")))
@@ -38,6 +39,10 @@ with tempfile.TemporaryDirectory() as d:
     run(*qemu,q2/"heif-first",multi,out,375,320)
     red(pix(out,375,320,187,160))
     assert pix(out,375,320,0,0)==(0,0,0)
+    large=make_grid(d)
+    run(*qemu,q2/"heif-first",large,out,375,320,timeout=180)
+    red(pix(out,375,320,67,40));blue(pix(out,375,320,147,40))
+    print("4096x4096 HEIC grid: passed with bounded tile sampling")
     # An independently encoded two-frame WebP tests the deployed decoder.
     anim=d/"anim.webp"
     run("img2webp","-lossless","-d","300",red_png,"-d","300",blue_png,"-o",anim)

@@ -23,6 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "metadata.h"
+#include "qoi.h"
 
 enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_BYTES=4*1024*1024 };
 #define SOCKET_PATH "/tmp/q2-qphotos.input.sock"
@@ -211,6 +212,7 @@ static void cache_write(uint64_t key,const uint8_t *pixels){
 enum { MAX_FAV=1024, MAX_RECENT=128 };
 typedef struct {uint32_t magic,nfav,nrecent,sort,delay,shuffle;uint64_t fav[MAX_FAV],recent[MAX_RECENT];} State;
 static State saved={.magic=0x51505331,.delay=5};
+static long long save_due;
 static int id_find(const uint64_t *ids,unsigned n,uint64_t id){for(unsigned i=0;i<n;i++)if(ids[i]==id)return (int)i;return -1;}
 static void state_load(void){
  FILE *f=fopen(state_path,"rb");State *tmp=malloc(sizeof *tmp);
@@ -224,7 +226,7 @@ static int state_save(void){
  int ok=fwrite(&saved,1,sizeof saved,f)==sizeof saved&&!fflush(f)&&!fsync(fd);
  if(fclose(f))ok=0;
  if(ok)ok=!rename(tmp,state_path);
- if(!ok)unlink(tmp);return ok;
+ if(!ok)unlink(tmp);else save_due=0;return ok;
 }
 static int toggle_fav(uint64_t id){
  int i=id_find(saved.fav,saved.nfav,id);
@@ -237,7 +239,7 @@ static void remember(uint64_t id){
  unsigned n=i>=0?(unsigned)i:saved.nrecent<MAX_RECENT?saved.nrecent:MAX_RECENT-1;
  memmove(saved.recent+1,saved.recent,n*sizeof(uint64_t));saved.recent[0]=id;
  if(i<0&&saved.nrecent<MAX_RECENT)saved.nrecent++;
- (void)state_save();
+ save_due=now_ms()+1500;
 }
 static int *order;
 static int compare_order(const void *a,const void *b){
@@ -279,6 +281,7 @@ static int start_job(const char *path,int index,int w,int h){
   struct rlimit lim={96*1024*1024,96*1024*1024};(void)setrlimit(RLIMIT_AS,&lim);
 #endif
   if(fmt)_exit(raw_decode(path,fmt,rw,rh,w,h,temp));
+  if(eq(ext(path),"qoi"))_exit(qoi_decode(path,temp,w,h));
   char filter[240],ww[16],hh[16],low[8];
   Metadata md=metadata(path);int jpeg=eq(ext(path),"jpg")||eq(ext(path),"jpeg")||eq(ext(path),"jpe")||eq(ext(path),"jfif");
   int reduce=0;if(jpeg&&md.jpeg_dct&&md.w&&md.h){unsigned largest=md.w>md.h?md.w:md.h;unsigned target=w>h?(unsigned)w:(unsigned)h;
@@ -322,8 +325,8 @@ static uint8_t thumbs[SLOTS][TW*TH*3],shot[W*H*3];
 static uint8_t *zoomshot;static int zoom_ready,pan_x,pan_y,rotation;
 /* Decode at most one 375x320 frame ahead. The pipe provides backpressure;
  * no decoded-animation file, unbounded frame queue, or resident codec. */
-static struct {pid_t pid;int fd,frames;size_t used;long long due,last;uint8_t *pixels;} anim={.fd=-1};
-static int anim_disabled,anim_finished;
+static struct {pid_t pid;int fd,frames,changed;size_t used;long long due,last;uint8_t *pixels;} anim={.fd=-1};
+static int anim_disabled,anim_finished,anim_retries;
 static int is_animated(const char *path){
  if(eq(ext(path),"gif"))return 1;
  if(!eq(ext(path),"webp"))return 0;
@@ -372,7 +375,10 @@ static int animation_pump(void){
   if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK))return 0;
   return -1;
  }
- memcpy(shot,anim.pixels,sizeof shot);anim.used=0;anim.frames++;anim.due=now_ms()+100;return 1;
+ int diff=memcmp(shot,anim.pixels,sizeof shot)!=0;
+ if(anim.frames&&diff)anim.changed=1;
+ if(diff)memcpy(shot,anim.pixels,sizeof shot);
+ anim.used=0;anim.frames++;anim.due=now_ms()+100;return diff||anim.frames==1;
 }
 static signed char tile_state[SLOTS],view_state;
 /* Screens: main menu, album picker, grid, viewer. A grid is an index range
@@ -538,7 +544,7 @@ static void render(void){
  }
  rect(0,282,W,38,bg);label(8,283,basename_of(at(selected)->path),fg,1);label(8,301,"Centre: Open  /  Return: Back",fg,1);
 }
-static void reset_view(void){cancel_job();animation_stop();anim_disabled=anim_finished=0;view_state=0;zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();}
+static void reset_view(void){cancel_job();animation_stop();anim_disabled=anim_finished=anim_retries=0;view_state=0;zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();}
 static int wrap(int x,int n){if(n<=0)return 0;x%=n;return x<0?x+n:x;}
 static int grid_page(void){return lo+((selected-lo)/SLOTS)*SLOTS;}
 static void enter_grid(int a,int b,int album,int mode){
@@ -671,7 +677,7 @@ static int update_animation(void){
   if(!animation_start(at(selected)->path)){anim_finished=1;return 0;}
  }
  int r=animation_pump();
- if(r<0){int frames=anim.frames;animation_stop();if(frames<=1)anim_finished=1;}
+ if(r<0){int changed=anim.changed,frames=anim.frames;animation_stop();if(frames<=1||!changed)anim_finished=1;else if(++anim_retries>10000)anim_finished=1;}
  return r==1;
 }
 static int bind_socket(void){
@@ -773,6 +779,7 @@ int main(int argc,char **argv){
  int dirty=1;long long status_at=now_ms()+30000;
  while(!stopping){
   if(screen!=VIEW&&now_ms()>=status_at){theme();dirty=1;status_at=now_ms()+30000;}
+  if(save_due&&now_ms()>=save_due){if(!state_save())save_due=0;}
   if(scanning){scan_slice();dirty=1;if(!scanning){if(count)qsort(photos,count,sizeof *photos,compare);make_albums();}}
   else if(count){if(update_decode())dirty=1;if(update_animation())dirty=1;}
   if(screen==VIEW&&slideshow&&view_state&&now_ms()>=next_slide){
@@ -783,11 +790,11 @@ int main(int argc,char **argv){
   if(screen==GRID&&!pending)for(int i=0;i<SLOTS&&first+i<hi;i++)if(!tile_state[i])pending=1;
   if(screen==VIEW&&(!view_state||(zoom&&zoomshot&&!zoom_ready&&view_state==1)))pending=1;
   struct pollfd p={input_fd,POLLIN,0};
-  int r=poll(&p,1,scanning?1:anim.fd>=0?20:pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:screen==VIEW?-1:30000);
+  int r=poll(&p,1,scanning?1:anim.fd>=0?20:pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000);
   if(r>0&&(p.revents&POLLIN)){
    char msg[80];ssize_t n=recv(input_fd,msg,sizeof msg-1,0);if(n>0){msg[n]=0;input(msg);dirty=1;}
   }else if(r<0&&errno!=EINTR)break;
  }
- cancel_job();animation_stop();scan_close();free(order);free(zoomshot);if(cache)fclose(cache);for(int i=0;i<count;i++)free(photos[i].path);free(photos);free(albums);
+ cancel_job();animation_stop();if(save_due)(void)state_save();scan_close();free(order);free(zoomshot);if(cache)fclose(cache);for(int i=0;i<count;i++)free(photos[i].path);free(photos);free(albums);
  munmap(map,f.smem_len);close(fb);close(input_fd);unlink(SOCKET_PATH);return 0;
 }
