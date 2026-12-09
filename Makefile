@@ -43,7 +43,7 @@ build/ui-test: tests/ui.c src/photos.c
 	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -o $@ $<
 build/webp-decode-host: src/webp-decode.c
 	mkdir -p build
-	$(CC) -O2 -Wall -Wextra -o $@ $< $(pkg-config --cflags --libs libwebpdemux libwebp)
+	$(CC) -O2 -Wall -Wextra -o $@ $< -lwebpdemux -lwebp
 check: build/photos-host build/ui-test build/webp-decode-host
 	./build/ui-test
 	python3 tests/smoke.py
