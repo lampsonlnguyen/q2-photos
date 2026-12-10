@@ -1,5 +1,4 @@
-"""Validate the two card IDs and their independently compiled runtime paths."""
-from pathlib import Path
+"""Validate the canonical Photos card ID, binary, and package layout."""
 from zipfile import ZipFile
 
 def check(path,folder,app):
@@ -20,8 +19,8 @@ def check(path,folder,app):
         paths=["/tmp/"+app+".input.sock","/tmp/"+app+".browse.sock"]
         paths+=["/mnt/mmc/"+folder+"/"+name for name in ("heif-first","webp-decode","library-v1.bin","thumbs-v2.bin")]
         for s in paths:assert s.encode() in binary,s
-        other_folder=".qphotos" if folder==".photos" else ".photos"
-        other_app="q2-qphotos" if app=="q2-photos" else "q2-photos"
+        other_folder=".qphotos"
+        other_app="q2-qphotos"
         assert ("/tmp/"+other_app+".input.sock").encode() not in binary
         assert ("/mnt/mmc/"+other_folder+"/").encode() not in binary
         assert len(binary)<=300000,len(binary)
@@ -29,9 +28,4 @@ def check(path,folder,app):
         assert z.getinfo(folder+"/run").external_attr>>16 & 0o111
 
 check("dist/q2-photos.zip",".photos","q2-photos")
-check("dist/qphotos-testing.zip",".qphotos","q2-qphotos")
-with ZipFile("dist/q2-photos.zip") as a,ZipFile("dist/qphotos-testing.zip") as b:
-    for item in a.namelist():
-        if item not in (".photos/q2-photos",".photos/run"):
-            assert a.read(item)==b.read(item.replace(".photos/",".qphotos/",1)),item
-print("Official and standalone Photos card IDs, binaries, launchers, permissions and shared helpers passed.")
+print("Canonical Photos card package, binary, launcher, permissions and runtime paths passed.")

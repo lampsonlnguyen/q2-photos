@@ -33,15 +33,9 @@ enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_B
 #include "chrome.h"
 #include "present.h"
 #include "flow-thumb.h"
-/* The first-party and testing builds have independent card IDs.
- * Firmware <= 2.0.0 reserves photos; qphotos is a normal card app. */
-#ifdef QPHOTOS_STANDALONE
-#define PHOTO_APP "q2-qphotos"
-#define PHOTO_DIR "/mnt/mmc/.qphotos"
-#else
+/* Canonical first-party Photos card ID and runtime paths. */
 #define PHOTO_APP "q2-photos"
 #define PHOTO_DIR "/mnt/mmc/.photos"
-#endif
 #define SOCKET_PATH "/tmp/" PHOTO_APP ".input.sock"
 #define HEIF_HELPER PHOTO_DIR "/heif-first"
 #define WEBP_HELPER PHOTO_DIR "/webp-decode"

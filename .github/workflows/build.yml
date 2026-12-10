@@ -33,10 +33,7 @@ jobs:
         run: python3 tests/device.py
       - run: |
           unzip -t dist/q2-photos.zip
-          unzip -t dist/qphotos-testing.zip
           python3 tests/package.py
-          file build/q2-qphotos | grep -E 'ELF 32-bit LSB.*MIPS'
-          Q2_STANDALONE_BINARY=build/q2-qphotos python3 tests/standalone.py
           file dist/.photos/q2-photos | grep -E 'ELF 32-bit LSB.*MIPS'
           ls -lh dist/.photos/q2-photos dist/.photos/webp-decode dist/.photos/heif-first
           test "$(stat -c %s dist/.photos/q2-photos)" -le 300000
@@ -58,12 +55,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: q2-photos-development
-          path: |
-            dist/q2-photos.zip
-            dist/qphotos-testing.zip
+          path: dist/q2-photos.zip
           if-no-files-found: error
-  beta-release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.0-beta.14'
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1'
     needs: [host, q2]
     runs-on: ubuntu-24.04
     permissions:
@@ -74,12 +69,10 @@ jobs:
         with:
           name: q2-photos-development
           path: dist
-      - name: Publish tested beta
+      - name: Publish tested official package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           unzip -t dist/q2-photos.zip
           sha256sum dist/q2-photos.zip > dist/q2-photos.zip.sha256
-          unzip -t dist/qphotos-testing.zip
-          sha256sum dist/qphotos-testing.zip > dist/qphotos-testing.zip.sha256
-          gh release create v0.1.0-beta.14 dist/q2-photos.zip dist/q2-photos.zip.sha256 dist/qphotos-testing.zip dist/qphotos-testing.zip.sha256 --target "$GITHUB_SHA" --prerelease --title "Q2 Photos v0.1.0 Beta 14" --notes-file docs/beta14-notes.md
+          gh release create v0.1.1 dist/q2-photos.zip dist/q2-photos.zip.sha256 --target "$GITHUB_SHA" --latest --title "Q2 Photos v0.1.1" --notes-file docs/v0.1.1-notes.md

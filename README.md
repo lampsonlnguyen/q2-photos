@@ -4,14 +4,13 @@ Lightweight native C gallery for Shanling Q2 Pod. No Go, Java, SDL, or bundled F
 
 ## Installation
 
-**Current release: v0.1.0.** Download from [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases/tag/v0.1.0).
+**Current release: v0.1.1.** Download from [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases/tag/v0.1.1).
 
-- `q2-photos.zip`: canonical `.photos/q2-photos` first-party replacement package for compatible firmware.
-- `qphotos-testing.zip`: normal card app `.qphotos/q2-qphotos` for Q2 Pod 2.0.0 with the screen capability. Open Library → Apps → Photos.
+`q2-photos.zip` is the sole distribution package. It installs the canonical `.photos/q2-photos` first-party replacement on compatible firmware.
 
-Extract the appropriate ZIP to the SD-card root; keep personal photos in visible folders such as `Photos/`. Preserve existing firmware `.photos` data when testing the standalone app.
+Extract the ZIP to the SD-card root; keep personal photos in visible folders such as `Photos/`.
 
-Host build tools: clang, lld, cmake, git, MIPS cross C++ headers/compiler, Python 3 with Pillow, DejaVu Sans, zip. Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The package uses the canonical card ID photos: .photos/q2-photos. Install on firmware that supports the replacement Photos card app. Firmware that still has built-in Photos skips the ID photos, so this package cannot launch there. Open Photos in the Library on compatible firmware. For Q2 Pod 2.0.0, use the standalone testing package described below.
+Host build tools: clang, lld, cmake, git, MIPS cross C++ headers/compiler, Python 3 with Pillow, DejaVu Sans, zip. Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The package uses the canonical card ID photos: .photos/q2-photos. Install on firmware that supports the replacement Photos card app. Firmware that still has built-in Photos skips the ID photos, so this package cannot launch there. Open Photos in the Library on compatible firmware. Q2 Pod 2.0.0 reserves `.photos`; use firmware with the first-party replacement integration.
 
 ## Initial features
 
@@ -43,16 +42,13 @@ Swipe left/right for neighboring photos, swipe down to return to the gallery (wh
 ### Finding GIFs
 Open Photos → GIFs to browse only `.gif` files (case-insensitive). GIF thumbnails are labeled in the grid and the centered Cover Flow image. All Photos continues to include GIFs and other supported images. Put personal GIFs in a visible folder such as `Photos/GIFs` on the SD card; hidden system/app directories (including `.photos` and `.qphotos`) are intentionally excluded. The app's `--list-gifs /mnt/mmc` command lists detected GIF paths for troubleshooting. The stock built-in Photos browser is separate and does not support GIFs.
 
-### Upgrade from beta 1–6
-The earlier `.qphotos` package used a provisional ID. Back up that folder before upgrading. On compatible firmware, optionally copy its `library-v1.bin` to `.photos/library-v1.bin` **only if no new state file exists**; thumbnails will rebuild. Do not delete existing stock `.photos` contents. Remove the old `.qphotos` application only after confirming the replacement works. Firmware integration is handled by DiamondBond, not this repository.
+### Upgrade from the retired testing edition
+The earlier `.qphotos` package used a provisional ID and is no longer built or distributed in new releases. Back up that folder before upgrading. On compatible firmware, optionally copy its `library-v1.bin` to `.photos/library-v1.bin` **only if no new state file exists**; thumbnails will rebuild. Do not delete existing stock `.photos` contents. Remove the old `.qphotos` application only after confirming the replacement works. Firmware integration is handled by DiamondBond, not this repository.
 
 In Albums or photo Cover Flow, raw wheel travel follows a spring-damped fractional position with acceleration and a curved fast-moving shelf. In the full-screen viewer, rotate the clickwheel forward/backward to browse the next/previous image without returning to the gallery. Adjacent images slide horizontally using the existing preview cache and an on-demand old-frame buffer.
 
 ### Lightweight browsing (Beta 10)
 Continue Viewing appears once a photo has successfully loaded; it opens the last available recent image in its original album. Completed album collages share the existing 512-slot thumbnail cache and are invalidated by source metadata changes. No extra full-size image buffers or disk cache are introduced. The scanner skips known non-image regular files before stat, and the native menu service drops its legacy album index when leaving that request. The release pipeline enforces a 300,000-byte main binary ceiling. Device RSS and decoder peaks still need physical measurement.
-
-### Testing on firmware that reserves `.photos` (including Q2 Pod 2.0.0)
-Download `qphotos-testing.zip` from releases and extract it to the microSD root. It installs `.qphotos/q2-qphotos`, with its own launcher, input/browse socket, helper paths, cache and library state. Open Library → Apps → Photos. The normal `q2-photos.zip` remains the official `.photos/q2-photos` package for replacement firmware. Install only the appropriate package; never delete the firmware's `.photos` directory. The source and codec helpers are identical between the packages. `make standalone` produces the test ZIP.
 
 ### HEIC troubleshooting (Beta 12)
 The gallery tries the installed helper directly, then stages a private executable in `/tmp` if SD execution fails. The temporary helper is removed on completion, cancellation or timeout. HEIC has a 60-second deadline without increasing the 96 MiB decoder address-space limit. Large images prefer their primary-associated embedded preview when suitable. The viewer reports decoder errors. If a particular iPhone HEIC still fails, provide the original file and the displayed error for reproduction. No firmware changes.
