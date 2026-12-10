@@ -13,7 +13,7 @@ int main(void){
  qsort(photos,count,sizeof *photos,compare);make_albums();
  assert(album_count==2);
  choose();assert(screen==GRID&&hi==3);
- open_view();assert(screen==VIEW);screen=OPTIONS;option_choice=2;choose();
+ open_view();assert(screen==VIEW&&info&&caption_until>now_ms());screen=OPTIONS;option_choice=2;choose();
  assert(saved.nfav==1);remember(at(selected)->id);assert(saved.nrecent==1);
  back();back();assert(screen==MENU);menu_choice=2;choose();assert(hi==1);
  assert(!strcmp(at(0)->path,"/photos/a.jpg"));
@@ -27,6 +27,12 @@ int main(void){
  back();back();menu_choice=1;choose();assert(screen==ALBUMS);choose();assert(hi==2);
  back();back();menu_choice=0;choose();assert(screen==GRID);
  assert(PH_TILE_W==93&&PH_TILE_H==80&&PH_THUMB_W==85&&PH_THUMB_H==72);
+ assert(corner_inset(0)==80&&corner_inset(80)==0&&corner_inset(320)==80);
+ assert(!glass_hit(0,0)&&glass_hit(187,0)&&glass_hit(0,160));
+ Popup p=popup_read(&look,"modern 112233 445566 ffffff eeeeee 123456 abcdef");
+ assert(p.style==POP_MODERN&&p.box==0x112233&&p.pick_text==0xabcdef);
+ PopupBox box=popup_box(p,6);assert(popup_hit(box,box.x+1,box.first)==0&&popup_hit(box,box.x-1,box.first)==-1);
+ open_view();view_state=1;screen=OPTIONS;option_choice=0;render();assert(options_count()==6);move_selection(-1);assert(option_choice==5);back();back();
  for(int t=0;t<4;t++){look.theme=t;look.rounded=t==0;render();}
  FILE *cfg=fopen(state,"w");assert(cfg);fputs("[IPOD]\nTHEME=2\nACCENT=4\nLIGHT=1\nROUNDED=1\n[Q2POD]\nWHEELSENSITIVITY=100\n",cfg);fclose(cfg);
  Look l=read_look(state,NULL,NULL,12);assert(l.theme==MODERN&&l.light&&l.rounded&&l.pick==0x2a6ad8&&l.wheel_step==224);

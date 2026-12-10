@@ -45,7 +45,12 @@ int main(int argc,char **argv){
   move_selection(1);flow_tick(flow_start+FLOW_MS/2);render();
   snprintf(name,sizeof name,"%s-%s-motion",names[theme_id],day?"light":"dark");write_frame(argv[1],name);
   selected=5;flow_snap();saved.layout=0;sync_grid();sample_thumbs();
+  open_view();view_state=1;for(size_t k=0;k<sizeof shot;k+=3){shot[k]=64;shot[k+1]=130;shot[k+2]=190;}
+  screen=OPTIONS;option_choice=2;render();
+  snprintf(name,sizeof name,"%s-%s-options",names[theme_id],day?"light":"dark");write_frame(argv[1],name);
+  screen=VIEW;info=1;render();snprintf(name,sizeof name,"%s-%s-viewer",names[theme_id],day?"light":"dark");write_frame(argv[1],name);
+  back();
  }
  free(order);for(int i=0;i<count;i++)free(photos[i].path);free(photos);
- puts("32 real C renderer framebuffer captures created.");return 0;
+ puts("48 real C renderer framebuffer captures created.");return 0;
 }

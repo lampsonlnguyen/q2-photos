@@ -60,7 +60,7 @@ static void native_open_collection(void){
  if(native_mode==5){
   for(int i=0;i<album_count;i++){
    char id[17];snprintf(id,sizeof id,"%016llx",(unsigned long long)album_id(i));
-   if(!strcmp(id,native_album)){enter_grid(albums[i].start,albums[i].end,0,0);return;}
+   if(!strcmp(id,native_album)){enter_grid(albums[i].start,albums[i].end,1,0);return;}
   }
   enter_grid(0,0,0,0);return;
  }

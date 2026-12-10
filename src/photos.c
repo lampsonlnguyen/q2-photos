@@ -30,6 +30,7 @@
 #include "gif-timing.h"
 
 enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_BYTES=4*1024*1024 };
+#include "chrome.h"
 #define SOCKET_PATH "/tmp/q2-qphotos.input.sock"
 #define HEIF_HELPER "/mnt/mmc/.qphotos/heif-first"
 #define WEBP_HELPER "/mnt/mmc/.qphotos/webp-decode"
@@ -439,12 +440,13 @@ static int screen=MENU,menu_choice,menu_top,album_choice,album_top,from_album,lo
 static int selected,first,view,info=1,zoom,slideshow,wheel,light;
 static int native_mode;
 static char native_album[17];
-static long long next_slide,centre_down=-1;
+static long long next_slide,centre_down=-1,caption_until;
+static const char *collection_title="All Photos";
 static int slide_delay(void){return (int)saved.delay*1000;}
 static int touch_x=-1,touch_y;
 static uint32_t *fbmem;static unsigned stride;
 static uint32_t fg=0xffffff,bg=0,accent=0x424242;
-static Look look={.theme=MINIMAL,.rounded=1,.page=0,.ink=0xffffff,.quiet=0x8c8c8c,.pick=0x424242,.pick_ink=0xffffff,.wheel_step=28*16};
+static Look look={.theme=MINIMAL,.rounded=1,.clock24=1,.page=0,.ink=0xffffff,.quiet=0x8c8c8c,.pick=0x424242,.pick_ink=0xffffff,.wheel_step=28*16};
 static void pixel(int x,int y,uint32_t rgb){if((unsigned)x<W&&(unsigned)y<H)fbmem[(size_t)x*stride+H-1-y]=0xff000000u|rgb;}
 static void rect(int x,int y,int w,int h,uint32_t rgb){for(int i=x;i<x+w;i++)for(int j=y;j<y+h;j++)pixel(i,j,rgb);}
 #include "font-generated.h"
@@ -470,7 +472,7 @@ static const QFace *face_for(int scale){
  return scale==1?&sans14:&sans17;
 }
 static int face_index(unsigned cp){return cp>=32&&cp<127?(int)cp-32:cp>=160&&cp<256?(int)cp-160+95:cp==0x2026?191:-1;}
-static int native_string(const char *s){while(*s)if(face_index(next_cp(&s))<0)return 0;return 1;}
+
 static void blend_pixel(int x,int y,uint32_t c,unsigned a){
  if((unsigned)x>=W||(unsigned)y>=H||!a)return;
  if(a>=255){pixel(x,y,c);return;}
@@ -497,51 +499,74 @@ static void rounded_rect(int x,int y,int w,int h,int r,uint32_t c){
   blend_pixel(x+i,y+h-1-j,c,a);blend_pixel(x+w-1-i,y+h-1-j,c,a);
  }
 }
-static void native_label(int x,int y,const char *s,uint32_t c,int scale,int right){
- const QFace *f=face_for(scale);int top=y+(font_size(scale)-f->h)/2;
- while(*s&&x<right){int i=face_index(next_cp(&s));if(i<0)break;int w=f->adv[i]+2;
-  if(x+w-1>right)break;
+/* Retain the theme face even in a filename containing fallback glyphs. */
+static int char_width(unsigned cp,int scale){
+ int i=face_index(cp);if(i>=0)return face_for(scale)->adv[i];
+ int h=font_size(scale);return (glyphs[glyph(cp)].adv*h+FONT_HEIGHT-1)/FONT_HEIGHT;
+}
+static int text_width(const char *s,int scale){int total=0;while(*s)total+=char_width(next_cp(&s),scale);return total;}
+static void draw_char(int x,int y,unsigned cp,uint32_t c,int scale){
+ int i=face_index(cp),h=font_size(scale);
+ if(i>=0){
+  const QFace *f=face_for(scale);int top=y+(h-f->h)/2,w=f->adv[i]+2;
   for(int yy=0;yy<f->h;yy++)for(int xx=0;xx<w;xx++){
-   unsigned n=f->off[i]+yy*w+xx;unsigned a=(f->alpha[n/2]>>((n&1)*4))&15;
-   blend_pixel(x+xx-1,top+yy,c,a*17);
-  }x+=f->adv[i];
- }
-}
-static int text_width(const char *s,int scale){
- int total=0,h=font_size(scale);
- if(native_string(s)){const QFace *f=face_for(scale);while(*s)total+=f->adv[face_index(next_cp(&s))];return total;}
- while(*s){int i=glyph(next_cp(&s));total+=(glyphs[i].adv*h+FONT_HEIGHT-1)/FONT_HEIGHT;}
- return total;
-}
-static void label_clip(int x,int y,const char *s,uint32_t c,int scale,int right){
- if(native_string(s)){native_label(x,y,s,c,scale,right);return;}
- int h=font_size(scale);
- while(*s&&x<right){
-  int i=glyph(next_cp(&s));int sw=glyphs[i].w,w=(sw*h+FONT_HEIGHT-1)/FONT_HEIGHT;
-  if(x+w>right)break;
+   unsigned n=f->off[i]+yy*w+xx,alpha=(f->alpha[n/2]>>((n&1)*4))&15;blend_pixel(x+xx-1,top+yy,c,alpha*17);
+  }
+ }else{
+  i=glyph(cp);int sw=glyphs[i].w,w=(sw*h+FONT_HEIGHT-1)/FONT_HEIGHT;
+  if(!w)return;
   for(int yy=0;yy<h;yy++)for(int xx=0;xx<w;xx++){
    unsigned bit=(unsigned)(yy*FONT_HEIGHT/h)*sw+(unsigned)(xx*sw/w);
    if(glyph_pixels[glyphs[i].off+bit/8]&(1u<<(bit%8)))pixel(x+xx,y+yy,c);
   }
-  x+=(glyphs[i].adv*h+FONT_HEIGHT-1)/FONT_HEIGHT;
  }
 }
+static void label_clip(int x,int y,const char *s,uint32_t c,int scale,int right){
+ int width=text_width(s,scale),ellipsis=char_width(0x2026,scale),truncated=width>right-x;
+ while(*s){unsigned cp=next_cp(&s);int adv=char_width(cp,scale);
+  if(x+adv+(truncated?ellipsis:0)>right)break;
+  draw_char(x,y,cp,c,scale);x+=adv;
+ }
+ if(truncated&&x+ellipsis<=right)draw_char(x,y,0x2026,c,scale);
+}
 static void label(int x,int y,const char *s,uint32_t c,int scale){label_clip(x,y,s,c,scale,W-5);}
+static void centered(int y,const char *s,uint32_t c,int scale,int left,int right){
+ int w=text_width(s,scale),x=left+(right-left-w)/2;if(x<left)x=left;
+ label_clip(x,y,s,c,scale,right);
+}
 static uint32_t bar_bg=0,bar_fg=0xffffff;
 static int bar_height(void){return classic_look(&look)?26:30;}
+typedef struct {int cap,charging;char clock[16];long long refresh;} DeviceBar;
+static DeviceBar device_bar={.cap=-1};
+static void update_bar(void){
+ long long now=now_ms();if(device_bar.refresh&&now<device_bar.refresh)return;
+ device_bar.refresh=now+30000;device_bar.cap=-1;device_bar.charging=0;
+ time_t stamp=time(NULL);struct tm *t=localtime(&stamp);
+ strcpy(device_bar.clock,"--:--");
+ if(t){if(look.clock24)strftime(device_bar.clock,sizeof device_bar.clock,"%H:%M",t);
+  else snprintf(device_bar.clock,sizeof device_bar.clock,"%d:%02d %s",(t->tm_hour+11)%12+1,t->tm_min,t->tm_hour>=12?"PM":"AM");}
+ const char *paths[]={"/sys/class/power_supply/battery/capacity","/sys/devices/i2c-0/0-0062/cw2015_capacity"};
+ for(int i=0;i<2;i++){FILE *f=fopen(paths[i],"r");if(f){int v;if(fscanf(f,"%d",&v)==1&&v>=0&&v<=100)device_bar.cap=v;fclose(f);}if(device_bar.cap>=0)break;}
+ FILE *f=fopen("/sys/class/power_supply/battery/status","r");if(f){char st[24];if(fgets(st,sizeof st,f))device_bar.charging=!strncmp(st,"Charging",8)||!strncmp(st,"Full",4);fclose(f);}
+}
 static void status_header(const char *title){
  int h=bar_height();rect(0,0,W,h-1,bar_bg);rect(0,h-1,W,1,look.line);
- char clock[12]="";time_t now=time(NULL);struct tm *t=localtime(&now);
- if(t){strftime(clock,sizeof clock,"%H:%M",t);label_clip(8,6,clock,bar_fg,1,75);}
- title_text=1;int x=(W-text_width(title,2))/2;if(x<80)x=80;
- label_clip(x,(h-font_size(2))/2,title,bar_fg,2,294);title_text=0;
- int cap=-1;FILE *f=fopen("/sys/class/power_supply/battery/capacity","r");
- if(f){if(fscanf(f,"%d",&cap)!=1)cap=-1;fclose(f);}
- if(cap>=0&&cap<=100){
-  char b[8];snprintf(b,sizeof b,"%d%%",cap);
-  label_clip(296,6,b,bar_fg,1,343);
-  rect(344,7,25,14,bar_fg);rect(346,9,21,10,bar_bg);rect(346,9,21*cap/100,10,bar_fg);rect(369,11,3,6,bar_fg);
+ update_bar();
+ int sy=(h-15)/2+4,in=corner_x(sy,15),left=in,right=W-in;
+ int cw=text_width(device_bar.clock,1);
+ label_clip(left,sy,device_bar.clock,bar_fg,1,left+cw+1);left+=cw+8;
+ if(device_bar.cap>=0){
+  char b[8];snprintf(b,sizeof b,"%d%%",device_bar.cap);
+  int x=right-16,y=sy+3,fill=(device_bar.cap*10+50)/100;if(device_bar.cap>0&&!fill)fill=1;
+  rect(x,y,14,9,bar_fg);rect(x+1,y+1,12,7,bar_bg);rect(x+2,y+2,fill,5,bar_fg);rect(x+14,y+2,2,5,bar_fg);
+  if(device_bar.charging){static const unsigned char bolt[][2]={{8,1},{7,2},{6,3},{5,4},{6,4},{7,4},{8,4},{9,4},{8,5},{7,6},{6,7}};
+   for(unsigned i=0;i<sizeof bolt/sizeof bolt[0];i++)pixel(x+bolt[i][0],y+bolt[i][1],bolt[i][0]<2+fill?bar_bg:bar_fg);}
+  int bw=text_width(b,1);label_clip(x-bw-4,sy,b,bar_fg,1,x-2);right=x-bw-12;
  }
+ title_text=1;int top=(h-font_size(2))/2+2,m=corner_x(top,font_size(2));
+ if(left<m)left=m;if(right>W-m)right=W-m;
+ if(right-left<60){left=m;right=W-m;rect(left,0,right-left,h-1,bar_bg);}
+ centered(top,title,bar_fg,2,left,right);title_text=0;
 }
 static void image(const uint8_t *p,int sw,int sh,int x,int y,int w,int h,int factor){
  for(int j=0;j<h;j++)for(int i=0;i<w;i++){
@@ -558,7 +583,15 @@ static void image(const uint8_t *p,int sw,int sh,int x,int y,int w,int h,int fac
 enum { PH_GRID_X=1, PH_TILE_W=93, PH_TILE_H=80, PH_THUMB_W=85, PH_THUMB_H=72 };
 static int grid_top(void){return bar_height();}
 static const char *menu_items[]={"All Photos","Albums","Favorites","Recently Viewed","Slideshow","Settings","Exit"};
-static const char *option_items[]={"Resume","Slideshow","Favorite","Zoom","Rotate","Photo Info","Pause Animation"};
+static const char *option_items[]={"Resume","Slideshow","Add to Favorites","Zoom","Rotate","Photo Info","Pause Animation"};
+static int options_count(void){return hi>lo&&is_animated(at(selected)->path)?7:6;}
+static const char *option_name(int i){
+ if(i==1&&slideshow)return "Stop Slideshow";
+ if(i==2&&id_find(saved.fav,saved.nfav,at(selected)->id)>=0)return "Remove Favorite";
+ if(i==3&&zoom)return "Fit to Screen";
+ if(i==6&&anim_disabled)return "Play Animation";
+ return option_items[i];
+}
 static const char *sort_names[]={"Name A-Z","Newest First","Largest First","Name Z-A"};
 static void draw_view_image(void){
  /* Common full-screen path: no per-pixel division or second screen clear.
@@ -613,10 +646,15 @@ static void heart_badge(int x,int y){
 }
 static void grid_tile(int i,int x,int y){
  int slot=i-first;
- if(i==selected){if(look.rounded)rounded_rect(x,y,PH_TILE_W,PH_TILE_H,7,accent);else rect(x,y,PH_TILE_W,PH_TILE_H,accent);}
+ if(i==selected){
+  int in=look.theme==MINIMAL?2:0;
+  rounded_rect(x+in,y+in,PH_TILE_W-2*in,PH_TILE_H-2*in,in&&look.rounded?6:0,accent);
+  if(look.theme==MODERN&&look.pick_top!=accent)rect(x,y,PH_TILE_W,1,look.pick_top);
+ }
  rect(x+4,y+4,PH_THUMB_W,PH_THUMB_H,0x333333);
  if(tile_state[slot]==1)image(thumbs[slot],TW,TH,x+4,y+4,PH_THUMB_W,PH_THUMB_H,1);
  if(id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(x+77,y+15);
+ if(tile_state[slot]<0)centered(y+30,"!",look.ink,2,x+4,x+PH_TILE_W-4);
 }
 /* Perspective projection adapted from the built-in Cover Flow's pose/project
  * and column rendering conventions (patch/coverflow_render.c). Q8 travel;
@@ -718,10 +756,43 @@ static int flow_hit(int x,int y){
   }
  }return -1;
 }
+static Popup current_popup(void){return popup_read(&look,getenv("Q2_POPUP"));}
+static void popup_text(Popup p,int y,const char *s,uint32_t ink,int left,int right,int center){
+ char cap[160];if(p.style==POP_MINIMAL){
+  size_t n=0;while(s[n]&&n<sizeof cap-1){cap[n]=(char)toupper((unsigned char)s[n]);n++;}cap[n]=0;s=cap;
+ }
+ int top=y+(32-font_size(2))/2;
+ if(center)centered(top,s,ink,2,left,right);else label_clip(left,top,s,ink,2,right);
+}
+static void render_options(void){
+ if(view_state==1){rect(0,0,W,H,0);draw_view_image();}
+ else rect(0,0,W,H,0);
+ /* Dim only the underlying image; use Q2_POPUP's actual supplied palette. */
+ for(int x=0;x<W;x++)for(int y=0;y<H;y++)blend_pixel(x,y,0,128);
+ Popup p=current_popup();PopupBox b=popup_box(p,options_count());int r=p.style==POP_MINIMAL?6:12;
+ rounded_rect(b.x,b.y,b.w,b.h,r,p.frame);
+ rounded_rect(b.x+1,b.y+1,b.w-2,b.h-2,r-1,p.box);
+ if(p.style==POP_CLASSIC){
+  rounded_rect(b.x+1,b.y+1,b.w-2,32,r-1,look.bar);
+  rect(b.x+1,b.y+16,b.w-2,16,look.bar);rect(b.x+1,b.y+32,b.w-2,1,p.frame);
+ }
+ popup_text(p,b.y,"Photo Options",p.title,b.x+12,b.x+b.w-12,1);
+ for(int i=0;i<b.rows;i++){
+  int y=b.first+i*32,chosen=i==option_choice;uint32_t ink=p.text;
+  if(chosen){
+   if(p.style==POP_MINIMAL){rounded_rect(b.x+15,y+13,6,6,3,p.pick);ink=p.title;}
+   else if(p.style==POP_MODERN){rounded_rect(b.x+10,y+1,b.w-20,30,6,p.pick);ink=p.pick_text;}
+   else {rect(b.x+2,y,b.w-4,32,p.pick);ink=p.pick_text;}
+  }
+  popup_text(p,y,option_name(i),ink,b.x+30,b.x+b.w-14,0);
+ }
+}
+static void reveal_caption(void){info=1;caption_until=now_ms()+2500;}
 static void render(void){
  char text[160];if(screen!=VIEW||view_state!=1||zoom||rotation)rect(0,0,W,H,screen==VIEW?0:bg);
- if(scanning){status_header("Photos");snprintf(text,sizeof text,"SCANNING: %d PHOTOS",count);label(12,135,text,fg,2);label(12,170,"RETURN TO CANCEL",fg,1);return;}
- if(screen==OPTIONS||screen==SETTINGS||screen==DETAILS){
+ if(scanning){status_header("Photos");snprintf(text,sizeof text,"%d photos found",count);centered(135,"Scanning Photos…",fg,2,20,W-20);centered(170,text,look.quiet,1,20,W-20);return;}
+ if(screen==OPTIONS){render_options();return;}
+ if(screen==SETTINGS||screen==DETAILS){
   status_header(screen==OPTIONS?"Photo Options":screen==SETTINGS?"Settings":"Photo Info");
   if(screen==DETAILS){
    Photo *p=at(selected);label(10,48,basename_of(p->path),fg,1);
@@ -736,13 +807,7 @@ static void render(void){
    if(md.date[0])label(10,238,md.date,fg,1);
    label(10,275,"RETURN TO PHOTO",fg,1);return;
   }
-  if(screen==OPTIONS){for(int row=0;row<6&&option_top+row<7;row++){
-   int i=option_top+row;const char *name=option_items[i];if(i==1&&slideshow)name="Stop Slideshow";
-   if(i==2&&id_find(saved.fav,saved.nfav,at(selected)->id)>=0)name="Remove Favorite";
-   if(i==3&&zoom)name="Fit to Screen";
-   if(i==6&&anim_disabled)name="Play Animation";
-   list_row(42+row*42,name,i==option_choice);
-  }}else{
+  {
    snprintf(text,sizeof text,"Sort: %s",sort_names[saved.sort]);list_row(42,text,setting_choice==0);
    snprintf(text,sizeof text,"Slideshow: %u sec",saved.delay);list_row(84,text,setting_choice==1);
    snprintf(text,sizeof text,"Shuffle: %s",saved.shuffle?"On":"Off");list_row(126,text,setting_choice==2);
@@ -767,10 +832,10 @@ static void render(void){
   if(!total)label(20,130,"NO ALBUMS",fg,2);
   return;
  }
- if(hi<=lo){status_header("Photos");label(20,125,"NO PHOTOS FOUND",fg,2);label(20,170,"RETURN TO EXIT",fg,1);return;}
+ if(hi<=lo){status_header(collection_title);centered(125,"No photos",fg,2,20,W-20);centered(162,"Return to go back",look.quiet,1,20,W-20);return;}
  if(view){
   if(view_state==1)draw_view_image();
-  else label(15,140,view_state<0?"CANNOT OPEN PHOTO":"LOADING PHOTO",0xffffff,2);
+  else centered(140,view_state<0?"Cannot open photo":"Loading photo…",0xffffff,2,20,W-20);
   if(info||view_state!=1){
    translucent_caption(36,264,W-72,36);
    snprintf(text,sizeof text,"%d of %d  %s",selected-lo+1,hi-lo,basename_of(at(selected)->path));
@@ -779,11 +844,13 @@ static void render(void){
   }
   return;
  }
- snprintf(text,sizeof text,"%d / %d%s",selected-lo+1,hi-lo,truncated?"+":"");status_header(text);
+ status_header(collection_title);
  if(saved.layout)flow_gallery();
  else for(int i=0;i<SLOTS&&first+i<hi;i++)grid_tile(first+i,PH_GRID_X+(i%COLS)*PH_TILE_W,grid_top()+(i/COLS)*PH_TILE_H);
- rect(0,274,W,46,bg);label_clip(12,278,basename_of(at(selected)->path),fg,2,W-12);
- label(12,302,saved.layout?"Cover Flow - Hold Centre: Grid":"Grid - Hold Centre: Cover Flow",look.quiet,1);
+ rect(0,274,W,46,bg);
+ int inset=corner_x(276,font_size(2));centered(276,basename_of(at(selected)->path),fg,2,inset,W-inset);
+ snprintf(text,sizeof text,"%d of %d%s  ·  %s",selected-lo+1,hi-lo,truncated?"+":"",saved.layout?"Cover Flow":"Grid");
+ inset=corner_x(300,font_size(1));centered(300,text,look.quiet,1,inset,W-inset);
 }
 static void reset_view(void){cancel_job();animation_stop();anim_disabled=anim_finished=anim_retries=0;view_state=0;zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();}
 static int wrap(int x,int n){if(n<=0)return 0;x%=n;return x<0?x+n:x;}
@@ -803,7 +870,7 @@ static void sync_grid(void){
 }
 static void switch_layout(void){saved.layout=!saved.layout;flow_snap();sync_grid();save_due=now_ms()+1500;}
 static void enter_grid(int a,int b,int album,int mode){
- cancel_job();lo=0;hi=build_order(a,b,mode);selected=first=0;from_album=album;screen=GRID;view=0;flow_snap();
+ cancel_job();collection_title=album?"Album":mode==1?"Favorites":mode==2?"Recently Viewed":"All Photos";lo=0;hi=build_order(a,b,mode);selected=first=0;from_album=album;screen=GRID;view=0;flow_snap();
  memset(tile_state,0,sizeof tile_state);
 }
 static void open_view(void);
@@ -845,7 +912,7 @@ static void choose(void){
 static void move_selection(int delta){
  if(!delta)return;
  if(screen==MENU){menu_choice=wrap(menu_choice+delta,7);if(menu_choice<menu_top)menu_top=menu_choice;if(menu_choice>=menu_top+6)menu_top=menu_choice-5;return;}
- if(screen==OPTIONS){option_choice=wrap(option_choice+delta,7);if(option_choice<option_top)option_top=option_choice;if(option_choice>=option_top+6)option_top=option_choice-5;return;}
+ if(screen==OPTIONS){option_choice=wrap(option_choice+delta,options_count());return;}
  if(screen==SETTINGS){setting_choice=wrap(setting_choice+delta,6);return;}
  if(screen==DETAILS)return;
  if(screen==ALBUMS){
@@ -858,10 +925,10 @@ static void move_selection(int delta){
  int next=lo+wrap(selected-lo+delta,hi-lo);
  if(next==selected)return;
  int previous=selected;selected=next;
- if(view){reset_view();return;}
+ if(view){reset_view();reveal_caption();return;}
  flow_move(previous);sync_grid();
 }
-static void open_view(void){if(hi<=lo)return;screen=VIEW;view=1;info=1;flow_snap();reset_view();}
+static void open_view(void){if(hi<=lo)return;screen=VIEW;view=1;reveal_caption();flow_snap();reset_view();}
 static void back(void){
  if(scanning){stopping=1;return;}
  if(screen==DETAILS||screen==OPTIONS){screen=VIEW;next_slide=now_ms()+slide_delay();return;}
@@ -888,16 +955,18 @@ static void input(const char *m){
   if(v==218&&kind=='u'){long long held=centre_down<0?0:now_ms()-centre_down;centre_down=-1;
    if(scanning){}else if(screen==MENU||screen==ALBUMS||screen==OPTIONS||screen==SETTINGS)choose();
    else if(screen==DETAILS)back();
-   else if(!view){if(held>=600&&screen==GRID&&hi>lo)switch_layout();else open_view();}else if(held>=600){screen=OPTIONS;option_choice=option_top=0;cancel_job();animation_stop();}else info=!info;}
+   else if(!view){if(held>=600&&screen==GRID&&hi>lo)switch_layout();else open_view();}else if(held>=600){screen=OPTIONS;option_choice=option_top=0;cancel_job();animation_stop();}else {if(info){info=0;caption_until=0;}else reveal_caption();}}
   if(v==170&&kind=='u')back();
   return;
  }
  if(sscanf(m,"t %c %d %d",&kind,&x,&y)!=3||x<0||x>=W||y<0||y>=H)return;
- if(kind=='d'){touch_x=x;touch_y=y;}
+ if(kind=='d'){touch_x=glass_hit(x,y)?x:-1;touch_y=y;}
  else if(kind=='u'&&touch_x>=0){
   int dx=x-touch_x,dy=y-touch_y;
   if(scanning){touch_x=-1;return;}
-  if(screen==OPTIONS||screen==SETTINGS){if(abs(dx)<20&&abs(dy)<20&&y>=42&&y<294){int i=(y-42)/42;if(screen==OPTIONS&&i<6&&option_top+i<7){option_choice=option_top+i;choose();}else if(screen==SETTINGS&&i<6){setting_choice=i;choose();}}}
+  if(screen==OPTIONS){
+   if(abs(dx)<20&&abs(dy)<20){int i=popup_hit(popup_box(current_popup(),options_count()),x,y);if(i>=0){option_choice=i;choose();}else back();}
+  }else if(screen==SETTINGS){if(abs(dx)<20&&abs(dy)<20&&y>=42&&y<294){int i=(y-42)/42;if(i<6){setting_choice=i;choose();}}}
   else if(screen==DETAILS)back();
   else if(screen==MENU||screen==ALBUMS){
    if(abs(dy)>45)move_selection(dy<0?3:-3);
@@ -905,7 +974,7 @@ static void input(const char *m){
   }else if(view){
    if(zoom&&(abs(dx)>15||abs(dy)>15)){pan_x+=dx;pan_y+=dy;}
    else if(abs(dx)>40&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
-   else if(abs(dy)<20&&abs(dx)<20){if(y<65)change_zoom();else info=!info;}
+   else if(abs(dy)<20&&abs(dx)<20){if(y<65)change_zoom();else if(info){info=0;caption_until=0;}else reveal_caption();}
   }else if(abs(dx)<20&&abs(dy)<20&&y>=274&&hi>lo){switch_layout();}
   else if(saved.layout){
    if(abs(dx)>35&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
@@ -923,7 +992,7 @@ static int update_decode(void){
  if(job.pid){
   int i=job.index,w=job.w;uint64_t key=job.key;uint8_t *dst=w==W?shot:w==W*2?zoomshot:thumbs[i-first];
   int done=finish_job(dst);if(!done)return 0;
-  if(w==W){view_state=(signed char)done;next_slide=now_ms()+slide_delay();if(done==1)remember(at(i)->id);}
+  if(w==W){view_state=(signed char)done;next_slide=now_ms()+slide_delay();if(done==1){remember(at(i)->id);reveal_caption();}}
   else if(w==W*2)zoom_ready=done;
   else {tile_state[i-first]=(signed char)done;if(done==1&&key==photo_key(at(i)->path))cache_write(key,dst);}
   return 1;
@@ -966,7 +1035,7 @@ static int bind_socket(void){
  * The framebuffer app renders its own bar; no private firmware ABI calls. */
 static void theme(void){
  time_t now=time(NULL);struct tm *t=localtime(&now);
- look=read_look("/mnt/data/config.ini","/mnt/data/q2pod-theme",getenv("Q2_POPUP"),t?t->tm_hour:12);
+ look=read_look("/mnt/data/config.ini","/mnt/data/q2pod-theme",getenv("Q2_POPUP"),t?t->tm_hour:12);device_bar.refresh=0;
  light=look.light;bg=look.page;fg=look.ink;accent=look.pick;bar_bg=look.bar;bar_fg=look.ink;
 }
 #include "native-pages.h"
@@ -1051,6 +1120,7 @@ int main(int argc,char **argv){
   if(save_due&&now_ms()>=save_due){if(!state_save())save_due=0;}
   if(scanning){scan_slice();dirty=1;if(!scanning){if(count)qsort(photos,count,sizeof *photos,compare);make_albums();native_open_collection();}}
   else if(count){if(update_decode())dirty=1;if(update_animation())dirty=1;}
+  if(screen==VIEW&&info&&caption_until&&now_ms()>=caption_until){info=0;caption_until=0;dirty=1;}
   if(screen==VIEW&&slideshow&&view_state&&now_ms()>=next_slide){
    int delta=saved.shuffle&&hi-lo>1?1+rand()%(hi-lo-1):1;move_selection(delta);next_slide=now_ms()+slide_delay();dirty=1;
   }
@@ -1063,6 +1133,7 @@ int main(int argc,char **argv){
   int timeout=scanning?1:screen==GRID&&saved.layout&&flow_active?33:anim.fd>=0?animation_wait(now_ms()):pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000;
   if(anim.fd>=0&&anim.used<sizeof shot&&!anim.eof)p[1].fd=anim.fd;
   if(screen==VIEW&&slideshow&&view_state){long long left=next_slide-now_ms();if(left<0)left=0;if(timeout<0||left<timeout)timeout=(int)left;}
+  if(screen==VIEW&&info&&caption_until){long long left=caption_until-now_ms();if(left<0)left=0;if(timeout<0||left<timeout)timeout=(int)left;}
   if(save_due&&(timeout<0||timeout>200))timeout=200;
   int r=poll(p,2,timeout);
   if(r>0&&(p[0].revents&POLLIN)){

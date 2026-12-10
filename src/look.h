@@ -8,7 +8,7 @@
 #include <string.h>
 #include <ctype.h>
 enum { MINIMAL, CLASSIC, MODERN, CLASSIC_MODERN };
-typedef struct {int theme,light,rounded,wheel_step;uint32_t page,ink,quiet,bar,line,pick,pick_ink;} Look;
+typedef struct {int theme,light,rounded,wheel_step,clock24;uint32_t page,ink,quiet,bar,line,pick,pick_ink,pick_top;} Look;
 static int classic_look(const Look *l){return l->theme==CLASSIC||l->theme==CLASSIC_MODERN;}
 static unsigned luma(uint32_t c){return (((c>>16)&255)*299+((c>>8)&255)*587+(c&255)*114)/1000;}
 static int neutral(uint32_t c){int r=(c>>16)&255,g=(c>>8)&255,b=c&255;return abs(r-g)<=16&&abs(r-b)<=16&&abs(g-b)<=16;}
@@ -31,11 +31,11 @@ static Look read_look(const char *config,const char *card,const char *popup,int 
  static const uint32_t tones[]={0x424242,0xe8123f,0x13838d,0x8c732c,0x2a6ad8,0xc45400,0x903868,0xeeeeec,0x647f34,0x007dde,0xffbbdd};
  static const char *keys[]={"MINIMAL_ACCENT","CLASSIC_LIGHT_ACCENT","ACCENT","CLASSIC_LIGHT_ACCENT"};
  static const int defaults[]={0,9,0,9};static const unsigned offered[]={0x5ff,0x77f,0x57f,0x77f};
- int theme=0,mode=0,rounded=-1,wheel=50,values[4]={-1,-1,-1,-1},sec=0;
+ int theme=0,mode=0,rounded=-1,wheel=50,clock24=1,values[4]={-1,-1,-1,-1},sec=0;
  FILE *f=config?fopen(config,"r"):NULL;char line[256];
  if(f){while(fgets(line,sizeof line,f)){
   char *p=look_trim(line);
-  if(*p=='['){sec=!strcmp(p,"[IPOD]")?1:!strcmp(p,"[Q2POD]")?2:0;continue;}
+  if(*p=='['){sec=!strcmp(p,"[IPOD]")?1:!strcmp(p,"[Q2POD]")?2:!strcmp(p,"[SYSSET]")?3:0;continue;}
   char *v=strchr(p,'=');if(!v)continue;*v++=0;p=look_trim(p);v=look_trim(v);
   if(sec==1){
    if(!strcmp(p,"THEME"))theme=look_number(v,3,0);
@@ -43,9 +43,10 @@ static Look read_look(const char *config,const char *card,const char *popup,int 
    else if(!strcmp(p,"ROUNDED"))rounded=look_number(v,1,-1);
    else for(int i=0;i<4;i++)if(!strcmp(p,keys[i]))values[i]=look_number(v,10,-1);
   }else if(sec==2&&!strcmp(p,"WHEELSENSITIVITY"))wheel=look_number(v,200,50);
+  else if(sec==3&&!strcmp(p,"TIME24H"))clock24=look_number(v,1,1);
  }fclose(f);}
  if(wheel<10||wheel%10)wheel=50;
- Look l={.theme=theme,.light=mode==1||(mode==2&&hour>=7&&hour<19),.wheel_step=(28*16*50+wheel/2)/wheel};
+ Look l={.clock24=clock24,.theme=theme,.light=mode==1||(mode==2&&hour>=7&&hour<19),.wheel_step=(28*16*50+wheel/2)/wheel};
  int a=values[theme];if(a<0||!(offered[theme]&(1u<<a)))a=defaults[theme];
  uint32_t tone=tones[a],page=0,custom=0;int has_page=0,has_tone=0,valid=0;
  l.rounded=!classic_look(&l)&&(rounded<0?theme==MINIMAL:rounded);
@@ -78,6 +79,8 @@ static Look read_look(const char *config,const char *card,const char *popup,int 
  else if(theme==MODERN&&l.light&&!has_page)l.bar=l.line=0xdedede;
  l.pick=tone;l.pick_ink=luma(tone)>160?0x171717:0xffffff;
  if(neutral(tone)&&!classic_look(&l)){l.pick=grey_on(&l,tone);l.pick_ink=luma(l.pick)>160?0x171717:0xffffff;}
+ static const uint32_t tops[]={0x555555,0xeb2f56,0x30929b,0x9a8446,0x447cdd,0xcb681e,0x9d4f7a,0xeeeeec,0x778e4c,0x007dde,0xffb6de};
+ l.pick_top=theme==MODERN&&!has_tone?grey_on(&l,tops[a]):l.pick;
  return l;
 }
 #endif
