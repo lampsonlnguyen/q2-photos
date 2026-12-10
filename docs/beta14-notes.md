@@ -1,0 +1,3 @@
+# Q2 Photos Beta 14
+
+Address the reported missing ftyp error: stream HEIF with a bounded seekable C reader and inspect actual headers. Handle recognized still-image formats with a misleading .heic extension. Improved invalid-file diagnostics, tests for paths with spaces and Unicode, mislabeled JPEG/PNG, corrupt files, and actual MIPS reads. libheif/libde265 remain the only HEIC backend. No higher memory limits, full-source copies, or firmware changes. Beta 13 decoded five of six real-camera fixtures; one exceeded the security memory budget. The original reported file has not been supplied, so this is a targeted fix, not a confirmed reproduction.

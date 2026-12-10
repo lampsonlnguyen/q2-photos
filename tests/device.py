@@ -45,6 +45,8 @@ with tempfile.TemporaryDirectory() as d:
     Image.new("RGB",(128,64),"blue").save(blue_png)
     multi=d/"multi.heic"
     run("heif-enc","-o",multi,red_png,blue_png)
+    # Actual MIPS C stdio reader: include spaces and a non-ASCII filename.
+    renamed=d/"2025-09-21 18.03.55 café.HEIC";multi.rename(renamed);multi=renamed
     run(*qemu,q2/"heif-first",multi,out,375,320)
     red(pix(out,375,320,187,160))
     assert pix(out,375,320,0,0)==(0,0,0)
@@ -52,6 +54,11 @@ with tempfile.TemporaryDirectory() as d:
     run(*qemu,q2/"heif-first",large,out,375,320,timeout=180)
     red(pix(out,375,320,67,40));blue(pix(out,375,320,147,40))
     print("4096x4096 HEIC grid: passed with bounded tile sampling")
+    bad=d/"bad.heic";bad.write_bytes(b"not a valid image")
+    err=subprocess.run(qemu+[str(q2/"heif-first"),str(bad),str(out),"375","320"],capture_output=True,text=True,timeout=15)
+    assert err.returncode!=0 and "No HEIF header" in err.stderr,err
+    jpg=d/"export.heic";Image.new("RGB",(16,16),"red").save(jpg,format="JPEG")
+    assert subprocess.check_output(qemu+[str(q2/"q2-photos"),"--identify",str(jpg)],text=True).strip()=="JPEG"
     # An independently encoded two-frame WebP tests the deployed decoder.
     anim=d/"anim.webp"
     run("img2webp","-lossless","-d","300",red_png,"-d","300",blue_png,"-o",anim)

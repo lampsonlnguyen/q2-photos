@@ -20,9 +20,20 @@ with tempfile.TemporaryDirectory() as d:
     before=set(pathlib.Path("/tmp").glob("qphotos-*.decoder"))
     subprocess.run([str(root/"build/photos-host"), "--preview", str(heic), str(raw)], env=env, check=True, timeout=65)
     assert set(pathlib.Path("/tmp").glob("qphotos-*.decoder"))==before
-    bad=d/"bad.heic";bad.write_bytes(b"invalid")
+    # Reproduce export programs that leave the original .HEIC extension.
+    for fmt in ("jpg","png"):
+        disguised=d/("export with spaces "+fmt+".heic")
+        subprocess.run(["ffmpeg","-v","error","-i",str(png),"-frames:v","1","-threads","1","-f","image2","-c:v","mjpeg" if fmt=="jpg" else "png",str(disguised)],check=True,timeout=20)
+        app=str(root/"build/photos-host")
+        assert subprocess.check_output([app,"--identify",str(disguised)],text=True).strip()==("JPEG" if fmt=="jpg" else "PNG")
+        tmpout=d/"mislabelled.rgb"
+        subprocess.run([app,"--preview",str(disguised),str(tmpout)],env=env,check=True,timeout=30)
+        assert len(tmpout.read_bytes())==375*320*3
+        rr,gg,bb=tmpout.read_bytes()[(160*375+187)*3:(160*375+187)*3+3]
+        assert rr>190 and gg<50 and bb<50,(rr,gg,bb)
+    bad=d/"bad.heic";bad.write_bytes(b"not a valid image")
     failure=subprocess.run([str(root/"build/photos-host"),"--preview",str(bad),str(raw)],env=env,capture_output=True,text=True,timeout=65)
-    assert failure.returncode!=0 and failure.stderr.strip(),failure
+    assert failure.returncode!=0 and "No HEIF header" in failure.stderr,failure
     assert set(pathlib.Path("/tmp").glob("qphotos-*.decoder"))==before
     pixels = raw.read_bytes()
     assert len(pixels) == 375*320*3

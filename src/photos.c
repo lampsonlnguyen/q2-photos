@@ -63,6 +63,23 @@ static const char *ext(const char *p){const char *b=strrchr(p,'/');const char *d
 static const char *basename_of(const char *p){const char *b=strrchr(p,'/');return b?b+1:p;}
 static int eq(const char *a,const char *b){return !strcasecmp(a,b);}
 static int is_heif(const char *p){const char *e=ext(p);return eq(e,"heic")||eq(e,"heif")||eq(e,"hif")||eq(e,"avif");}
+/* Some export tools preserve a .heic filename while converting the bytes
+ * to JPEG/PNG. Identify only known still-image signatures, not arbitrary
+ * input. Keep the ordinary extension-based scanner cheap. */
+enum { SIG_UNKNOWN,SIG_HEIF,SIG_JPEG,SIG_PNG,SIG_GIF,SIG_WEBP,SIG_BMP,SIG_TIFF,SIG_QOI };
+static int photo_signature(const char *path){
+ unsigned char b[16];FILE *f=fopen(path,"rb");if(!f)return SIG_UNKNOWN;
+ size_t n=fread(b,1,sizeof b,f);fclose(f);
+ if(n>=8&&!memcmp(b+4,"ftyp",4))return SIG_HEIF;
+ if(n>=3&&b[0]==255&&b[1]==216&&b[2]==255)return SIG_JPEG;
+ if(n>=8&&!memcmp(b,"\x89PNG\r\n\x1a\n",8))return SIG_PNG;
+ if(n>=6&&(!memcmp(b,"GIF87a",6)||!memcmp(b,"GIF89a",6)))return SIG_GIF;
+ if(n>=12&&!memcmp(b,"RIFF",4)&&!memcmp(b+8,"WEBP",4))return SIG_WEBP;
+ if(n>=2&&!memcmp(b,"BM",2))return SIG_BMP;
+ if(n>=4&&(!memcmp(b,"II*\0",4)||!memcmp(b,"MM\0*",4)))return SIG_TIFF;
+ if(n>=4&&!memcmp(b,"qoif",4))return SIG_QOI;
+ return SIG_UNKNOWN;
+}
 static const char *raw_format(const char *p){
  const char *e=ext(p);
  if(eq(e,"rgb565")||eq(e,"rg565")||eq(e,"rgb565le"))return "rgb565le";
@@ -339,9 +356,10 @@ static int start_job(const char *path,int index,int w,int h){
   struct rlimit lim={96*1024*1024,96*1024*1024};(void)setrlimit(RLIMIT_AS,&lim);
 #endif
   if(fmt)_exit(raw_decode(path,fmt,rw,rh,w,h,temp));
-  if(eq(ext(path),"qoi"))_exit(qoi_decode(path,temp,w,h));
+  int sig=is_heif(path)?photo_signature(path):SIG_UNKNOWN;
+  if(eq(ext(path),"qoi")||sig==SIG_QOI)_exit(qoi_decode(path,temp,w,h));
   char filter[240],ww[16],hh[16],low[8];
-  Metadata md=metadata(path);int jpeg=eq(ext(path),"jpg")||eq(ext(path),"jpeg")||eq(ext(path),"jpe")||eq(ext(path),"jfif");
+  Metadata md=metadata(path);int jpeg=sig==SIG_JPEG||eq(ext(path),"jpg")||eq(ext(path),"jpeg")||eq(ext(path),"jpe")||eq(ext(path),"jfif");
   int reduce=0;if(jpeg&&md.jpeg_dct&&md.w&&md.h){unsigned largest=md.w>md.h?md.w:md.h;unsigned target=w>h?(unsigned)w:(unsigned)h;
    while(reduce<3&&largest/2>=target*2){largest/=2;reduce++;}}
   snprintf(low,sizeof low,"%d",reduce);
@@ -349,8 +367,8 @@ static int start_job(const char *path,int index,int w,int h){
   snprintf(ww,sizeof ww,"%d",w);snprintf(hh,sizeof hh,"%d",h);
   snprintf(filter,sizeof filter,"%sscale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1",jpeg?orient[md.orientation]:"",w,h,w,h);
   /* Keep FFmpeg still-image fallback on hosts or older incomplete installs. */
-  if(eq(ext(path),"webp")&&access(webp_helper(),R_OK)==0)helper_exec(webp_helper(),path,temp,ww,hh);
-  if(is_heif(path)&&!eq(ext(path),"avif")){
+  if((eq(ext(path),"webp")||sig==SIG_WEBP)&&access(webp_helper(),R_OK)==0)helper_exec(webp_helper(),path,temp,ww,hh);
+  if(is_heif(path)&&!eq(ext(path),"avif")&&(sig==SIG_UNKNOWN||sig==SIG_HEIF)){
 #ifdef HOST
    const char *helper=getenv("QPHOTOS_HEIF_HELPER");if(!helper)helper=HEIF_HELPER;
 #else
@@ -1370,6 +1388,10 @@ write:;
 int main(int argc,char **argv){
  signal(SIGINT,stop_signal);signal(SIGTERM,stop_signal);
  if(argc==2&&!strcmp(argv[1],"--browse"))return native_serve();
+ if(argc==3&&!strcmp(argv[1],"--identify")){
+  static const char *names[]={"Unknown","HEIF container","JPEG","PNG","GIF","WebP","BMP","TIFF","QOI"};
+  puts(names[photo_signature(argv[2])]);return 0;
+ }
  /* Small diagnostic for source-timing validation on the actual MIPS build. */
  if(argc==3&&!strcmp(argv[1],"--gif-delays")){
   FILE *f=fopen(argv[2],"rb");if(!f)return 1;

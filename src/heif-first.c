@@ -1,13 +1,36 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Primary still only. Prefer a primary-associated thumbnail of adequate size;
  * with modern libheif, sample independent tiles without assembling a huge image. */
+#define _FILE_OFFSET_BITS 64
 #include <libheif/heif.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <errno.h>
+#include <inttypes.h>
 
 #define MODERN (LIBHEIF_NUMERIC_VERSION >= ((1<<24)|(23<<16)))
+/* Stream from the actual SD file using C stdio. No source-sized memory map,
+ * and no dependency on cross-built C++ file-stream layout/seek behaviour. */
+typedef struct {FILE *f;int64_t size;} Input;
+static int64_t input_position(void *p){return (int64_t)ftello(((Input*)p)->f);}
+static int input_seek(int64_t n,void *p){
+ Input *in=p;if(n<0||n>in->size)return 1;
+ return fseeko(in->f,(off_t)n,SEEK_SET)!=0;
+}
+static int input_read(void *data,size_t n,void *p){
+ Input *in=p;int64_t at=input_position(p);
+ if(at<0||at>in->size||(uint64_t)n>(uint64_t)(in->size-at))return 1;
+ return fread(data,1,n,in->f)!=n;
+}
+static enum heif_reader_grow_status input_size(int64_t n,void *p){
+ return n>=0&&n<=((Input*)p)->size?heif_reader_grow_status_size_reached:heif_reader_grow_status_size_beyond_eof;
+}
+static const struct heif_reader reader={
+ .reader_api_version=1,.get_position=input_position,.read=input_read,.seek=input_seek,.wait_for_file_size=input_size
+};
 static void fit(int iw,int ih,int w,int h,int *dw,int *dh){
  *dw=w;*dh=(int)((int64_t)ih*w/iw);
  if(*dh>h){*dh=h;*dw=(int)((int64_t)iw*h/ih);}
@@ -69,6 +92,7 @@ int main(int argc,char **argv){
  struct heif_image *im=NULL;
  struct heif_decoding_options *opt=NULL;
  unsigned char *out=NULL;FILE *f=NULL;
+ Input input={0};char details[96];
  if(!ctx)goto end;
  if(!heif_have_decoder_for_format(heif_compression_HEVC)){failure="HEVC decoder unavailable";goto end;}
  heif_context_set_maximum_image_size_limit(ctx,8192);
@@ -78,8 +102,22 @@ int main(int argc,char **argv){
  if(limits){limits->max_image_size_pixels=UINT64_C(67108864);limits->max_number_of_tiles=256;
  limits->max_items=2048;limits->max_memory_block_size=48*1024*1024;limits->max_total_memory=64*1024*1024;}
 #endif
- struct heif_error error=heif_context_read_from_file(ctx,argv[1],NULL);
- if(error.code){failure=error.message;goto end;}
+ input.f=fopen(argv[1],"rb");
+ if(!input.f){failure="Cannot read HEIC file";goto end;}
+ if(fseeko(input.f,0,SEEK_END)||(input.size=ftello(input.f))<8||fseeko(input.f,0,SEEK_SET)){
+  failure="HEIC file empty or unreadable";goto end;
+ }
+ unsigned char header[12]={0};size_t got=fread(header,1,sizeof header,input.f);
+ if(fseeko(input.f,0,SEEK_SET)){failure="Cannot seek HEIC file";goto end;}
+ struct heif_error error=heif_context_read_from_reader(ctx,&reader,&input,NULL);
+ if(error.code){
+  if(got>=8&&memcmp(header+4,"ftyp",4)){
+   snprintf(details,sizeof details,"No HEIF header: %02X %02X %02X %02X / %" PRId64 " bytes",
+    header[0],header[1],header[2],header[3],input.size);
+   failure=details;
+  }else failure=error.message;
+  goto end;
+ }
  error=heif_context_get_primary_image_handle(ctx,&handle);
  if(error.code){failure=error.message;goto end;}
  int iw=heif_image_handle_get_width(handle),ih=heif_image_handle_get_height(handle);
@@ -135,5 +173,5 @@ write:
 end:
  if(rc)fprintf(stderr,"%.90s\n",failure?failure:"HEIC decode failed");
  free(out);if(im)heif_image_release(im);if(thumb)heif_image_handle_release(thumb);
- if(opt)heif_decoding_options_free(opt);if(handle)heif_image_handle_release(handle);if(ctx)heif_context_free(ctx);return rc;
+ if(opt)heif_decoding_options_free(opt);if(handle)heif_image_handle_release(handle);if(ctx)heif_context_free(ctx);if(input.f)fclose(input.f);return rc;
 }
