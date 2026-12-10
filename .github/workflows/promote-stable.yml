@@ -1,0 +1,41 @@
+name: Promote verified stable release
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/v0.1.0-notes.md'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Release v0.1.0')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Promote exact verified Beta 14 assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_SHA: ca8046d8e4957f7630b93ec4b6d485cb84c6a0d6
+          VERIFIED_RUN: '48510405833'
+        run: |
+          set -euo pipefail
+          test "$(git rev-list -n 1 v0.1.0-beta.14)" = "$VERIFIED_SHA"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN --jq .head_sha)" = "$VERIFIED_SHA"
+          # Only release documentation and this promotion workflow may differ.
+          git diff --exit-code "$VERIFIED_SHA" "$GITHUB_SHA" -- . ':!README.md' ':!docs/v0.1.0-notes.md' ':!.github/workflows/promote-stable.yml'
+          mkdir -p dist
+          gh release download v0.1.0-beta.14 --dir dist --pattern '*.zip' --pattern '*.sha256'
+          (cd dist && sha256sum -c q2-photos.zip.sha256 && sha256sum -c qphotos-testing.zip.sha256)
+          unzip -t dist/q2-photos.zip
+          unzip -t dist/qphotos-testing.zip
+          python3 tests/package.py
+          if gh release view v0.1.0 >/dev/null 2>&1; then
+            echo 'Stable release already exists; refusing to replace published assets.'
+            exit 1
+          fi
+          gh release create v0.1.0 dist/q2-photos.zip dist/q2-photos.zip.sha256 dist/qphotos-testing.zip dist/qphotos-testing.zip.sha256 --target "$GITHUB_SHA" --latest --title "Q2 Photos v0.1.0" --notes-file docs/v0.1.0-notes.md

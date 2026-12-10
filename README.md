@@ -1,20 +1,27 @@
 # Q2 Photos
 
-Experimental native C gallery for Shanling Q2 Pod. No Go, Java, SDL, or bundled FFmpeg. The main app uses the firmware's existing /usr/bin/ffmpeg, one isolated decoding child at a time.
+Lightweight native C gallery for Shanling Q2 Pod. No Go, Java, SDL, or bundled FFmpeg. The main app uses the firmware's existing /usr/bin/ffmpeg, one isolated decoding child at a time.
 
 ## Installation
 
-Host build tools: clang, lld, cmake, git, MIPS cross C++ headers/compiler, Python 3 with Pillow, DejaVu Sans, zip. Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The package uses the canonical card ID photos: .photos/q2-photos. Install on firmware that supports the replacement Photos card app. Firmware that still has built-in Photos skips the ID photos, so this package cannot launch there. Open Photos in the Library on compatible firmware. This is a development build until hardware validation.
+**Current release: v0.1.0.** Download from [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases/tag/v0.1.0).
+
+- `q2-photos.zip`: canonical `.photos/q2-photos` first-party replacement package for compatible firmware.
+- `qphotos-testing.zip`: normal card app `.qphotos/q2-qphotos` for Q2 Pod 2.0.0 with the screen capability. Open Library → Apps → Photos.
+
+Extract the appropriate ZIP to the SD-card root; keep personal photos in visible folders such as `Photos/`. Preserve existing firmware `.photos` data when testing the standalone app.
+
+Host build tools: clang, lld, cmake, git, MIPS cross C++ headers/compiler, Python 3 with Pillow, DejaVu Sans, zip. Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The package uses the canonical card ID photos: .photos/q2-photos. Install on firmware that supports the replacement Photos card app. Firmware that still has built-in Photos skips the ID photos, so this package cannot launch there. Open Photos in the Library on compatible firmware. For Q2 Pod 2.0.0, use the standalone testing package described below.
 
 ## Initial features
 
-Recursive SD-card scan of visible folders, with a 20,000-photo / 4 MiB path budget; no symlinks, hidden files, or system cache folders. Folder albums, all-photos, favorites and recently-viewed browser, 12 lazy thumbnails in a firmware-style 4x3 grid, optional Cover Flow, full-screen viewing, filename and count, two-times higher-resolution decode with pan and rotation, configurable 3–60 second slideshow and optional shuffle. Original photos remain untouched. Only one decoder process, 20-second timeout, 96 MiB child virtual-address limit on device, a fixed-size (~9.8 MiB maximum) persistent thumbnail cache, validated by source path/size/timestamp and payload checksum. Music is not claimed by the app.
+Recursive SD-card scan of visible folders, with a 20,000-photo / 4 MiB path budget; no symlinks, hidden files, or system cache folders. Folder albums, all-photos, favorites and recently-viewed browser, 12 lazy thumbnails in a firmware-style 4x3 grid, optional Cover Flow, full-screen viewing, filename and count, two-times higher-resolution decode with pan and rotation, configurable 3–60 second slideshow and optional shuffle. Original photos remain untouched. Only one decoder process, 20-second timeout (60 seconds for HEIC), 96 MiB child virtual-address limit on device, a fixed-size (~9.8 MiB maximum) persistent thumbnail cache, validated by source path/size/timestamp and payload checksum. Music is not claimed by the app.
 
-The home menu offers All Photos, Albums, Favorites, Recently Viewed, Slideshow, Settings and Exit. Wheel: move selection or photo. Centre: open/toggle information. Hold Centre in gallery: switch Grid/Cover Flow. Hold Centre in viewer: photo options (favorite, slideshow, zoom, rotate, info). Return: grid/exit. Touch: select thumbnail, swipe, tap upper viewer area for zoom, tap elsewhere for info.
+The native home menu offers Continue Viewing (when history exists), All Photos, Albums, GIFs, Favorites, Recently Viewed, Slideshow and Settings. Wheel: move selection or photo. Centre: open/toggle information. Hold Centre in gallery: switch Grid/Cover Flow. Hold Centre in viewer: photo options (favorite, slideshow, zoom, rotate, info). Return: grid/exit. Touch: select thumbnail, swipe, tap upper viewer area for zoom, tap elsewhere for info.
 
 ## Format support
 
-JPEG/JPG/JFIF, PNG, GIF, WebP, BMP, TIFF, ICO, PPM/PGM/PBM, TGA and QOI are recognized. Actual decoding depends on firmware FFmpeg; GIF and animated WebP play in the viewer at their original variable frame timing by default, subject to hardware throughput. Settings → Animation switches to Battery Saver (10 fps temporal sampling). WebP uses a separate pinned C decoder; the main gallery does not link it. Grid previews and zoom use the first image. Pause animation from the viewer options. QOI uses a native streaming C decoder. HEIC/HEIF/HIF use the bundled, separate libheif + libde265 helper. The helper displays only the primary still image (including multi-image HEIF), uses appropriate embedded previews when available, and can sample independent grid tiles without assembling the whole source image. No Live Photo video. Its C entry point invokes pinned external C++ codec libraries; the main gallery remains C. AVIF is indexed but not currently decoded by this HEVC-only helper. Physical HEIC hardware performance is not yet verified.
+JPEG/JPG/JFIF, PNG, GIF, WebP, BMP, TIFF, ICO, PPM/PGM/PBM, TGA and QOI are recognized. Actual decoding depends on firmware FFmpeg; GIF and animated WebP play in the viewer at their original variable frame timing by default, subject to hardware throughput. Settings → Animation switches to Battery Saver (10 fps temporal sampling). WebP uses a separate pinned C decoder; the main gallery does not link it. Grid previews and zoom use the first image. Pause animation from the viewer options. QOI uses a native streaming C decoder. HEIC/HEIF/HIF use the bundled, separate libheif + libde265 helper. The helper displays only the primary still image (including multi-image HEIF), uses appropriate embedded previews when available, and can sample independent grid tiles without assembling the whole source image. No Live Photo video. Its C entry point invokes pinned external C++ codec libraries; the main gallery remains C. AVIF is indexed but not currently decoded by this HEVC-only helper. HEIC has been confirmed working by the device tester after Beta 14; wider device performance and peak RAM still require measurement.
 
 RGB565/RG565 (little-endian), RGB565BE, RGB8888/RGBX8888 (RGBX byte order), RGBA8888/RG8888 (RGBA byte order), BGRA8888 and RGB888/RGB24 use raw dimensions from the filename (`photo_375x320.rgb565`) or a sidecar `photo.rgb565.size` containing `375 320`. Exact byte length required; dimensions are not guessed. Raw formats use the native row-at-a-time C decoder, not FFmpeg.
 
@@ -25,7 +32,7 @@ RGB565/RG565 (little-endian), RGB565BE, RGB8888/RGBX8888 (RGBX byte order), RGBA
 ### Gallery appearance
 Grid uses the built-in Photos geometry. Hold Centre to switch to Cover Flow, which has animated perspective transitions and direct cover touch targets. Exact-size 375×320 raw wallpapers (such as Toolbox exports) can open without a dimension suffix; other raw images require dimensions.
 
-For the current beta, see [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases). The build workflow also publishes a `photos-renderer-screenshots` artifact for visual comparison of the C renderer.
+For the current release, see [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases). The build workflow also publishes a `photos-renderer-screenshots` artifact for visual comparison of the C renderer.
 
 ## Native Q2 menus
 Photos now uses the same Q2SPOT/1 native list protocol as Mixtape. The firmware draws the main menu, Albums and Settings, including native switches and choices; Grid/Cover Flow and image viewing use the C screen renderer. Requires Q2 Pod's `screen` capability. The package installs `.photos/q2-photos` and uses the canonical photos card ID. Its visibility is controlled by the compatible firmware. See [integration notes](docs/native-integration.md).
