@@ -46,3 +46,6 @@ Continue Viewing appears once a photo has successfully loaded; it opens the last
 
 ### Testing on firmware that reserves `.photos` (including Q2 Pod 2.0.0)
 Download `qphotos-testing.zip` from releases and extract it to the microSD root. It installs `.qphotos/q2-qphotos`, with its own launcher, input/browse socket, helper paths, cache and library state. Open Library → Apps → Photos. The normal `q2-photos.zip` remains the official `.photos/q2-photos` package for replacement firmware. Install only the appropriate package; never delete the firmware's `.photos` directory. The source and codec helpers are identical between the packages. `make standalone` produces the test ZIP.
+
+### HEIC troubleshooting (Beta 12)
+The gallery tries the installed helper directly, then stages a private executable in `/tmp` if SD execution fails. The temporary helper is removed on completion, cancellation or timeout. HEIC has a 60-second deadline without increasing the 96 MiB decoder address-space limit. Large images prefer their primary-associated embedded preview when suitable. The viewer reports decoder errors. If a particular iPhone HEIC still fails, provide the original file and the displayed error for reproduction. No firmware changes.

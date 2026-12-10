@@ -291,13 +291,43 @@ static int build_order(int a,int b,int mode){
 }
 typedef struct {pid_t pid;int index,w,h;long long deadline;uint64_t key;char temp[80];} Job;
 static Job job;
+static char decode_error[96];
+/* The card may be mounted noexec. Try the installed executable first;
+ * if exec fails, copy just this helper to a private temporary executable.
+ * The parent removes it even when cancelling or timing out the worker. */
+static void job_cleanup(const char *temp){
+ if(!temp[0])return;
+ char p[112];unlink(temp);
+ snprintf(p,sizeof p,"%s.decoder",temp);unlink(p);
+ snprintf(p,sizeof p,"%s.err",temp);unlink(p);
+}
+static void helper_exec(const char *helper,const char *path,const char *temp,const char *w,const char *h){
+ execl(helper,helper,path,temp,w,h,(char*)NULL);
+ int fd=open(helper,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+ if(fd<0){fprintf(stderr,"Decoder missing or unreadable\n");_exit(126);}
+ struct stat st;
+ if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size<1||st.st_size>8*1024*1024){close(fd);fprintf(stderr,"Invalid decoder file\n");_exit(126);}
+ char p[112];snprintf(p,sizeof p,"%s.decoder",temp);
+ int out=open(p,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0700);
+ if(out<0){close(fd);fprintf(stderr,"Cannot stage decoder\n");_exit(126);}
+ unsigned char buf[8192];int ok=1;
+ for(;;){
+  ssize_t n=read(fd,buf,sizeof buf);if(n<0&&errno==EINTR)continue;
+  if(n<0){ok=0;break;}if(!n)break;
+  ssize_t pos=0;while(pos<n){ssize_t k=write(out,buf+pos,(size_t)(n-pos));if(k<0&&errno==EINTR)continue;if(k<=0){ok=0;break;}pos+=k;}if(!ok)break;
+ }
+ close(fd);if(close(out))ok=0;
+ if(ok)execl(p,p,path,temp,w,h,(char*)NULL);
+ fprintf(stderr,"Cannot execute decoder\n");_exit(126);
+}
 static void cancel_job(void){
  if(job.pid>0){kill(job.pid,SIGKILL);while(waitpid(job.pid,NULL,0)<0&&errno==EINTR){}}
- if(job.temp[0])unlink(job.temp);
+ job_cleanup(job.temp);
  memset(&job,0,sizeof job);
 }
 static int start_job(const char *path,int index,int w,int h){
  const char *fmt=raw_format(path);unsigned rw=0,rh=0;
+ decode_error[0]=0;
  if(fmt&&!raw_size(path,fmt,&rw,&rh))return 0;
  char temp[]="/tmp/qphotos-XXXXXX";int fd=mkstemp(temp);if(fd<0)return 0;close(fd);
  pid_t pid=fork();
@@ -318,14 +348,17 @@ static int start_job(const char *path,int index,int w,int h){
   static const char *orient[]={"","","hflip,","hflip,vflip,","vflip,","transpose=clock,hflip,","transpose=clock,","transpose=clock,vflip,","transpose=cclock,"};
   snprintf(ww,sizeof ww,"%d",w);snprintf(hh,sizeof hh,"%d",h);
   snprintf(filter,sizeof filter,"%sscale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1",jpeg?orient[md.orientation]:"",w,h,w,h);
-  if(eq(ext(path),"webp")&&access(webp_helper(),X_OK)==0)execl(webp_helper(),webp_helper(),path,temp,ww,hh,(char*)NULL);
+  if(eq(ext(path),"webp"))helper_exec(webp_helper(),path,temp,ww,hh);
   if(is_heif(path)&&!eq(ext(path),"avif")){
 #ifdef HOST
    const char *helper=getenv("QPHOTOS_HEIF_HELPER");if(!helper)helper=HEIF_HELPER;
 #else
    const char *helper=HEIF_HELPER;
 #endif
-   if(access(helper,X_OK)==0)execl(helper,helper,path,temp,ww,hh,(char*)NULL);
+   char err[112];snprintf(err,sizeof err,"%s.err",temp);
+   int ef=open(err,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+   if(ef>=0){dup2(ef,STDERR_FILENO);close(ef);}
+   helper_exec(helper,path,temp,ww,hh);
   }
 #ifdef HOST
   const char *ff=getenv("QPHOTOS_FFMPEG");if(!ff)ff="/usr/bin/ffmpeg";
@@ -336,17 +369,25 @@ static int start_job(const char *path,int index,int w,int h){
   execl(ff,ff,"-nostdin","-v","error","-y","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-i",path,"-an","-sn","-dn","-frames:v","1","-vf",filter,"-f","rawvideo","-pix_fmt","rgb24","-threads","1",temp,(char*)NULL);
   _exit(127);
  }
- job.pid=pid;job.index=index;job.w=w;job.h=h;job.deadline=now_ms()+20000;job.key=w==TW?photo_key(path):0;strcpy(job.temp,temp);return 1;
+ job.pid=pid;job.index=index;job.w=w;job.h=h;job.deadline=now_ms()+(is_heif(path)?60000:20000);job.key=w==TW?photo_key(path):0;strcpy(job.temp,temp);return 1;
 }
 static int finish_job(uint8_t *dst){
  int status=0;pid_t p=waitpid(job.pid,&status,WNOHANG);
  if(!p&&now_ms()<job.deadline)return 0;
  if(p<0&&errno==EINTR)return 0;
- if(!p){cancel_job();return -1;}
+ if(!p){snprintf(decode_error,sizeof decode_error,"Decoder timed out");cancel_job();return -1;}
  int ok=p>0&&WIFEXITED(status)&&WEXITSTATUS(status)==0;
  if(ok){FILE *f=fopen(job.temp,"rb");size_t n=(size_t)job.w*job.h*3;
   ok=f&&fread(dst,1,n,f)==n&&fgetc(f)==EOF;if(f)fclose(f);}
- unlink(job.temp);memset(&job,0,sizeof job);return ok?1:-1;
+ if(!ok){
+  char err[112];snprintf(err,sizeof err,"%s.err",job.temp);FILE *f=fopen(err,"r");
+  if(f){if(fgets(decode_error,sizeof decode_error,f))decode_error[strcspn(decode_error,"\r\n")]=0;fclose(f);}
+  if(!decode_error[0]){
+   if(p>0&&WIFSIGNALED(status))snprintf(decode_error,sizeof decode_error,"Decoder stopped (signal %d)",WTERMSIG(status));
+   else snprintf(decode_error,sizeof decode_error,"Image decode failed");
+  }
+ }
+ job_cleanup(job.temp);memset(&job,0,sizeof job);return ok?1:-1;
 }
 
 static uint8_t thumbs[SLOTS][TW*TH*3],shot[W*H*3];
@@ -949,7 +990,10 @@ static void render(void){
     * A cached thumbnail appears immediately, then the full decode replaces it. */
    image(shot,TW,TH,0,0,W,H,1);
    translucent_caption(120,228,135,28);centered(234,"Loading…",0xffffff,1,126,249);
-  }else centered(140,view_state<0?"Cannot open photo":"Loading photo…",0xffffff,2,20,W-20);
+  }else {
+   centered(140,view_state<0?"Cannot open photo":"Loading photo…",0xffffff,2,20,W-20);
+   if(view_state<0&&decode_error[0])centered(174,decode_error,0xffffff,1,20,W-20);
+  }
   if(!slide_from&&(info||view_state!=1)){
    translucent_caption(36,264,W-72,36);
    snprintf(text,sizeof text,"%d of %d  %s",selected-lo+1,hi-lo,basename_of(at(selected)->path));
@@ -1300,7 +1344,7 @@ static int preview(const char *path,const char *output,int thumb){
  if(!start_job(path,0,w,h))return 1;
  int result;
  do{usleep(30000);result=finish_job(pixels);}while(!result&&!stopping);
- if(result!=1){cancel_job();return 1;}
+ if(result!=1){if(decode_error[0])fprintf(stderr,"%s\n",decode_error);cancel_job();return 1;}
  if(thumb&&key==photo_key(path))cache_write(key,pixels);
 write:;
  FILE *f=fopen(output,"wb");if(!f)return 1;

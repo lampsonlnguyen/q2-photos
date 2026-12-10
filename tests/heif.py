@@ -9,6 +9,21 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(["heif-enc", "-o", str(heic), str(png)], check=True, timeout=30)
     env = dict(os.environ, QPHOTOS_HEIF_HELPER=str(root/"build/heif-first-host"))
     subprocess.run([str(root/"build/photos-host"), "--preview", str(heic), str(raw)], env=env, check=True, timeout=25)
+    # Simulate a card helper without execute permission: the actual gallery
+    # worker must copy it to a private executable and clean up afterwards.
+    import shutil
+    staged = d / "card-heif-first"
+    shutil.copyfile(root/"build/heif-first-host", staged)
+    staged.chmod(0o600)
+    env["QPHOTOS_HEIF_HELPER"] = str(staged)
+    raw.unlink()
+    before=set(pathlib.Path("/tmp").glob("qphotos-*.decoder"))
+    subprocess.run([str(root/"build/photos-host"), "--preview", str(heic), str(raw)], env=env, check=True, timeout=65)
+    assert set(pathlib.Path("/tmp").glob("qphotos-*.decoder"))==before
+    bad=d/"bad.heic";bad.write_bytes(b"invalid")
+    failure=subprocess.run([str(root/"build/photos-host"),"--preview",str(bad),str(raw)],env=env,capture_output=True,text=True,timeout=65)
+    assert failure.returncode!=0 and failure.stderr.strip(),failure
+    assert set(pathlib.Path("/tmp").glob("qphotos-*.decoder"))==before
     pixels = raw.read_bytes()
     assert len(pixels) == 375*320*3
     r,g,b = pixels[(160*375+187)*3:(160*375+187)*3+3]

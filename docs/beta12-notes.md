@@ -1,0 +1,3 @@
+# Q2 Photos v0.1.0 Beta 12
+
+HEIC reliability: fix the card-helper launch path by retrying through a private temporary executable if direct execution fails (e.g. a noexec card). Cleanup on completion and timeout. HEIC decoder errors are now surfaced, and HEIC gets up to 60 seconds without increasing the 96 MiB worker limit. Prefer sufficiently sized primary embedded previews and use a smaller primary preview for large non-grid files when available. Host integration tests run the actual gallery worker against a non-executable helper and verify cleanup and errors. Both canonical and standalone ZIPs are retained. No firmware changes. The user's actual HEIC file has not been provided; the suspected execution issue and physical decoding speed remain to be confirmed on device.

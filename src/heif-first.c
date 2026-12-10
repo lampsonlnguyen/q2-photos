@@ -62,6 +62,7 @@ static int tiles(const struct heif_image_handle *handle,struct heif_decoding_opt
 int main(int argc,char **argv){
  if(argc!=5)return 2;
  int w=atoi(argv[3]),h=atoi(argv[4]),rc=1;
+ const char *failure="HEIC decode failed";
  if(w<1||h<1||w>1024||h>1024)return 2;
  struct heif_context *ctx=heif_context_alloc();
  struct heif_image_handle *handle=NULL,*thumb=NULL;
@@ -76,10 +77,12 @@ int main(int argc,char **argv){
  if(limits){limits->max_image_size_pixels=UINT64_C(67108864);limits->max_number_of_tiles=256;
  limits->max_items=2048;limits->max_memory_block_size=48*1024*1024;limits->max_total_memory=64*1024*1024;}
 #endif
- if(heif_context_read_from_file(ctx,argv[1],NULL).code)goto end;
- if(heif_context_get_primary_image_handle(ctx,&handle).code)goto end;
+ struct heif_error error=heif_context_read_from_file(ctx,argv[1],NULL);
+ if(error.code){failure=error.message;goto end;}
+ error=heif_context_get_primary_image_handle(ctx,&handle);
+ if(error.code){failure=error.message;goto end;}
  int iw=heif_image_handle_get_width(handle),ih=heif_image_handle_get_height(handle);
- if(iw<1||ih<1||iw>8192||ih>8192)goto end;
+ if(iw<1||ih<1||iw>8192||ih>8192){failure="HEIC dimensions exceed limit";goto end;}
  int dw,dh;fit(iw,ih,w,h,&dw,&dh);
  opt=heif_decoding_options_alloc();if(!opt)goto end;
  opt->convert_hdr_to_8bit=1;
@@ -89,12 +92,16 @@ int main(int argc,char **argv){
  out=calloc((size_t)w*h,3);if(!out)goto end;
  heif_item_id ids[16];int nt=heif_image_handle_get_list_of_thumbnail_IDs(handle,ids,16);
  if(nt>16)nt=16;
+ int fallback=-1;int64_t best=0;
  /* Use only thumbnails associated with the primary image, never another still. */
  for(int k=0;k<nt;k++){
   if(heif_image_handle_get_thumbnail(handle,ids[k],&thumb).code||!thumb)continue;
   int tw=heif_image_handle_get_width(thumb),th=heif_image_handle_get_height(thumb);
-  if(tw>=dw&&th>=dh&&tw<=2048&&th<=2048&&
-     llabs((int64_t)tw*ih-(int64_t)th*iw)*20<=(int64_t)th*iw&&
+  int aspect=tw>0&&th>0&&tw<=2048&&th<=2048&&llabs((int64_t)tw*ih-(int64_t)th*iw)*20<=(int64_t)th*iw;
+  if(aspect&&(int64_t)tw*th>best){best=(int64_t)tw*th;fallback=k;}
+  /* A primary thumbnail within 75% of the target is usually adequate
+   * on the Q2 panel and avoids decoding a multi-megapixel image. */
+  if(aspect&&tw*4>=dw*3&&th*4>=dh*3&&
      !heif_decode_image(thumb,&im,heif_colorspace_RGB,heif_chroma_interleaved_RGB,opt).code&&
      im&&sample(im,out,w,h))goto write;
   if(im){heif_image_release(im);im=NULL;}
@@ -104,13 +111,27 @@ int main(int argc,char **argv){
  if(tiles(handle,opt,out,w,h))goto write;
  memset(out,0,(size_t)w*h*3);
 #endif
- if((uint64_t)iw*ih>16000000)goto end;
- if(heif_decode_image(handle,&im,heif_colorspace_RGB,heif_chroma_interleaved_RGB,opt).code||!im||!sample(im,out,w,h))goto end;
+ /* Large non-grid images can exceed the worker's RAM budget. Prefer a
+  * usable primary-associated preview rather than increasing that budget. */
+ if((uint64_t)iw*ih>8000000&&fallback>=0)goto embedded;
+ if((uint64_t)iw*ih>16000000){failure="HEIC too large without preview";goto embedded;}
+ error=heif_decode_image(handle,&im,heif_colorspace_RGB,heif_chroma_interleaved_RGB,opt);
+ if(!error.code&&im&&sample(im,out,w,h))goto write;
+ if(error.code)failure=error.message;
+ if(im){heif_image_release(im);im=NULL;}
+embedded:
+ if(fallback<0)goto end;
+ memset(out,0,(size_t)w*h*3);
+ error=heif_image_handle_get_thumbnail(handle,ids[fallback],&thumb);
+ if(error.code||!thumb){failure="HEIC preview unavailable";goto end;}
+ error=heif_decode_image(thumb,&im,heif_colorspace_RGB,heif_chroma_interleaved_RGB,opt);
+ if(error.code||!im||!sample(im,out,w,h)){failure="HEIC preview decode failed";goto end;}
 write:
  f=fopen(argv[2],"wb");if(!f)goto end;
  rc=fwrite(out,1,(size_t)w*h*3,f)==(size_t)w*h*3?0:1;
  if(fclose(f))rc=1;
 end:
+ if(rc)fprintf(stderr,"%.90s\n",failure?failure:"HEIC decode failed");
  free(out);if(im)heif_image_release(im);if(thumb)heif_image_handle_release(thumb);
  if(opt)heif_decoding_options_free(opt);if(handle)heif_image_handle_release(handle);if(ctx)heif_context_free(ctx);return rc;
 }
