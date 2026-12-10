@@ -31,6 +31,7 @@
 
 enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_BYTES=4*1024*1024 };
 #include "chrome.h"
+#include "present.h"
 #define SOCKET_PATH "/tmp/q2-qphotos.input.sock"
 #define HEIF_HELPER "/mnt/mmc/.qphotos/heif-first"
 #define WEBP_HELPER "/mnt/mmc/.qphotos/webp-decode"
@@ -451,7 +452,15 @@ static uint32_t *fbmem;static unsigned stride;
 static uint32_t fg=0xffffff,bg=0,accent=0x424242;
 static Look look={.theme=MINIMAL,.rounded=1,.clock24=1,.page=0,.ink=0xffffff,.quiet=0x8c8c8c,.pick=0x424242,.pick_ink=0xffffff,.wheel_step=28*16};
 static void pixel(int x,int y,uint32_t rgb){if((unsigned)x<W&&(unsigned)y<H)fbmem[(size_t)x*stride+H-1-y]=0xff000000u|rgb;}
-static void rect(int x,int y,int w,int h,uint32_t rgb){for(int i=x;i<x+w;i++)for(int j=y;j<y+h;j++)pixel(i,j,rgb);}
+static void rect(int x,int y,int w,int h,uint32_t rgb){
+ int right=x+w,bottom=y+h;if(x<0)x=0;if(y<0)y=0;if(right>W)right=W;if(bottom>H)bottom=H;
+ if(x>=right||y>=bottom)return;
+ uint32_t color=0xff000000u|rgb;
+ for(int i=x;i<right;i++){
+  uint32_t *p=fbmem+(size_t)i*stride+H-bottom;
+  for(int j=y;j<bottom;j++)*p++=color;
+ }
+}
 #include "font-generated.h"
 #include "q2-faces.h"
 static unsigned next_cp(const char **p){
@@ -1029,10 +1038,17 @@ static int update_decode(void){
   if(!view_state){if(!start_job(at(selected)->path,selected,W,H)){view_state=-1;return 1;}}
   else if(zoom&&zoomshot&&!zoom_ready&&view_state==1){if(!start_job(at(selected)->path,selected,W*2,H*2)){zoom_ready=-1;return 1;}}
  }
- else for(int k=0;k<SLOTS;k++){
-  int i=(selected-first+k)%SLOTS;if(first+i>=hi||tile_state[i])continue;
-  if(cache_read(photo_key(at(first+i)->path),thumbs[i])){tile_state[i]=1;return 1;}
-  if(!start_job(at(first+i)->path,first+i,TW,TH)){tile_state[i]=-1;return 1;}break;
+ else {
+  /* Fill all cached slots before presenting a new grid, not one redraw
+   * per cached image. Keep one worker for genuinely uncached images. */
+  int changed=0,missing=-1;
+  for(int k=0;k<SLOTS;k++){
+   int i=(selected-first+k)%SLOTS;if(first+i>=hi||tile_state[i])continue;
+   if(cache_read(photo_key(at(first+i)->path),thumbs[i])){tile_state[i]=1;changed=1;}
+   else if(missing<0)missing=i;
+  }
+  if(missing>=0&&!start_job(at(first+missing)->path,first+missing,TW,TH)){tile_state[missing]=-1;changed=1;}
+  return changed;
  }
  return 0;
 }
@@ -1059,6 +1075,10 @@ static int bind_socket(void){
 /* Match firmware's persisted light/auto and accent settings. Card theme
  * colors are read from the validated copy (not an arbitrary SD text file).
  * The framebuffer app renders its own bar; no private firmware ABI calls. */
+typedef struct {int fd;struct fb_var_screeninfo var;} PanDevice;
+static int device_pan(void *ctx,unsigned offset){
+ PanDevice *p=ctx;p->var.yoffset=offset;return ioctl(p->fd,FBIOPAN_DISPLAY,&p->var);
+}
 static void theme(void){
  time_t now=time(NULL);struct tm *t=localtime(&now);
  look=read_look("/mnt/data/config.ini","/mnt/data/q2pod-theme",getenv("Q2_POPUP"),t?t->tm_hour:12);device_bar.refresh=0;
@@ -1135,8 +1155,14 @@ int main(int argc,char **argv){
  (uint64_t)(v.yoffset+W)*f.line_length>f.smem_len){if(fb>=0)close(fb);close(input_fd);unlink(SOCKET_PATH);return 1;}
  void *map=mmap(NULL,f.smem_len,PROT_READ|PROT_WRITE,MAP_SHARED,fb,0);
  if(map==MAP_FAILED){close(fb);close(input_fd);unlink(SOCKET_PATH);return 1;}
- stride=f.line_length/4;fbmem=(uint32_t*)map+(size_t)v.yoffset*stride;theme();
- rect(0,0,W,H,bg);status_header("Photos");label(12,130,"Scanning card...",fg,2);
+ unsigned rows=f.smem_len/f.line_length;if(rows>v.yres_virtual)rows=v.yres_virtual;
+ PanDevice device={fb,v};Presenter display;
+ if(!presenter_init(&display,map,f.line_length/4,rows,v.yoffset,device_pan,&device)){
+  munmap(map,f.smem_len);close(fb);close(input_fd);unlink(SOCKET_PATH);return 1;
+ }
+ theme();
+ fbmem=presenter_begin(&display,&stride);
+ rect(0,0,W,H,bg);status_header("Photos");label(12,130,"Scanning card...",fg,2);presenter_show(&display);
  state_load();scan_begin(root);if(!scanning)native_open_collection();
  cache_open("/mnt/mmc/.qphotos/thumbs-v2.bin");
  if(cache)fcntl(fileno(cache),F_SETFD,FD_CLOEXEC);
@@ -1151,7 +1177,7 @@ int main(int argc,char **argv){
    int delta=saved.shuffle&&hi-lo>1?1+rand()%(hi-lo-1):1;move_selection(delta);next_slide=now_ms()+slide_delay();dirty=1;
   }
   if(screen==GRID&&saved.layout&&flow_active&&flow_tick(now_ms()))dirty=1;
-  if(dirty){render();dirty=0;}
+  if(dirty){fbmem=presenter_begin(&display,&stride);render();presenter_show(&display);dirty=0;}
   int pending=job.pid>0||scanning||anim.fd>=0;
   if(screen==GRID&&!pending)for(int i=0;i<SLOTS&&first+i<hi;i++)if(!tile_state[i])pending=1;
   if(screen==VIEW&&(!view_state||(zoom&&zoomshot&&!zoom_ready&&view_state==1)))pending=1;
@@ -1163,9 +1189,9 @@ int main(int argc,char **argv){
   if(save_due&&(timeout<0||timeout>200))timeout=200;
   int r=poll(p,2,timeout);
   if(r>0&&(p[0].revents&POLLIN)){
-   char msg[80];ssize_t n=recv(input_fd,msg,sizeof msg-1,0);if(n>0){msg[n]=0;input(msg);dirty=1;}
+   for(int k=0;k<32&&!stopping;k++){char msg[80];ssize_t n=recv(input_fd,msg,sizeof msg-1,MSG_DONTWAIT);if(n<=0)break;msg[n]=0;input(msg);dirty=1;}
   }else if(r<0&&errno!=EINTR)break;
  }
  cancel_job();animation_stop();if(save_due)(void)state_save();scan_close();free(order);free(zoomshot);if(cache)fclose(cache);for(int i=0;i<count;i++)free(photos[i].path);free(photos);free(albums);
- munmap(map,f.smem_len);close(fb);close(input_fd);unlink(SOCKET_PATH);return 0;
+ presenter_close(&display);munmap(map,f.smem_len);close(fb);close(input_fd);unlink(SOCKET_PATH);return 0;
 }
