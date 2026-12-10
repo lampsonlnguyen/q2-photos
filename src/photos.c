@@ -430,6 +430,14 @@ static void blend_pixel(int x,int y,uint32_t c,unsigned a){
  if(a>=255){pixel(x,y,c);return;}
  uint32_t old=fbmem[(size_t)x*stride+H-1-y];pixel(x,y,mix_color(old,c,a,255));
 }
+static void translucent_caption(int x,int y,int w,int h){
+ const int r=8;
+ for(int yy=0;yy<h;yy++)for(int xx=0;xx<w;xx++){
+  int dx=xx<r?r-1-xx:xx>=w-r?xx-(w-r):0;
+  int dy=yy<r?r-1-yy:yy>=h-r?yy-(h-r):0;
+  if(dx*dx+dy*dy<r*r)blend_pixel(x+xx,y+yy,0,179);
+ }
+}
 static void rounded_rect(int x,int y,int w,int h,int r,uint32_t c){
  if(r<=0){rect(x,y,w,h,c);return;}
  if(r>w/2)r=w/2;if(r>h/2)r=h/2;
@@ -575,7 +583,7 @@ static int flow_tick(long long now){
 static void flow_move(int previous){
  int diff=selected-previous;
  if(!saved.layout||abs(diff)!=1){flow_snap();return;}
- if(flow_active)flow_tick(now_ms());else flow_pos=previous*FLOW_ONE;
+ if(!flow_active)flow_pos=previous*FLOW_ONE; /* retain the last rendered pose on retarget */
  if(abs(flow_target()-flow_pos)>2*FLOW_ONE){flow_snap();return;}
  flow_from=flow_pos;flow_start=now_ms();flow_active=1;
 }
@@ -705,7 +713,7 @@ static void render(void){
   if(view_state==1)draw_view_image();
   else label(15,140,view_state<0?"CANNOT OPEN PHOTO":"LOADING PHOTO",0xffffff,2);
   if(info||view_state!=1){
-   rounded_rect(36,264,W-72,36,8,0x161616);
+   translucent_caption(36,264,W-72,36);
    snprintf(text,sizeof text,"%d of %d  %s",selected-lo+1,hi-lo,basename_of(at(selected)->path));
    label_clip(48,274,text,0xffffff,2,324);
    if(zoom&&zoom_ready==0)label(260,243,"Loading 2x",0xffffff,1);
@@ -716,7 +724,7 @@ static void render(void){
  if(saved.layout)flow_gallery();
  else for(int i=0;i<SLOTS&&first+i<hi;i++)grid_tile(first+i,PH_GRID_X+(i%COLS)*PH_TILE_W,grid_top()+(i/COLS)*PH_TILE_H);
  rect(0,274,W,46,bg);label_clip(12,278,basename_of(at(selected)->path),fg,2,W-12);
- label(12,302,saved.layout?"Cover Flow - Hold Centre: Grid":"Grid - Hold Centre: Cover Flow",fg,1);
+ label(12,302,saved.layout?"Cover Flow - Hold Centre: Grid":"Grid - Hold Centre: Cover Flow",look.quiet,1);
 }
 static void reset_view(void){cancel_job();animation_stop();anim_disabled=anim_finished=anim_retries=0;view_state=0;zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();}
 static int wrap(int x,int n){if(n<=0)return 0;x%=n;return x<0?x+n:x;}
@@ -838,7 +846,8 @@ static void input(const char *m){
    if(zoom&&(abs(dx)>15||abs(dy)>15)){pan_x+=dx;pan_y+=dy;}
    else if(abs(dx)>40&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
    else if(abs(dy)<20&&abs(dx)<20){if(y<65)change_zoom();else info=!info;}
-  }else if(saved.layout){
+  }else if(abs(dx)<20&&abs(dy)<20&&y>=274&&hi>lo){switch_layout();}
+  else if(saved.layout){
    if(abs(dx)>35&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
    else if(abs(dx)<20&&abs(dy)<20&&y>=grid_top()&&y<274&&hi>lo){
     int hit=flow_hit(x,y);if(hit==selected)open_view();else if(hit>=lo&&hit<hi)move_selection(hit-selected);

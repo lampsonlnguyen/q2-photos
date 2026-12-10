@@ -9,3 +9,5 @@ Appearance: C port of Q2 Toolbox theme.go, ui.go, and text.go at bc9fa571a315cf4
 Wheel input follows Toolbox's firmware-derived 28 raw units per tick at 50%, 10–200% sensitivity and 140ms idle/reversal reset. Regression tests cover all four look families, old state compatibility, mode switches, touch, and reuse of overlapping grid rows.
 
 Cover Flow transitions use Q8 eased movement at a maximum of about 30 redraws per second while moving, a 60-degree column-wise perspective projection, theme-aware mirrored fade and shared projected hit testing. The animation snaps for long wheel jumps or wraparound to keep cache bounds and input responsive. Idle shelves do not animate. Full-size Toolbox raw wallpapers without dimension suffixes are recognized only by exact 375×320 byte length; explicit metadata wins.
+
+The host CI render-check uses the production C renderer with a rotated framebuffer and deterministic synthetic thumbnail fixtures. It uploads 32 PNG screenshots of menus, grids and resting/moving Cover Flow in light/dark across all four themes; these are emulated framebuffer captures, not physical-device photographs.

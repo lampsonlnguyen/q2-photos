@@ -13,6 +13,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y gcc make ffmpeg libheif-dev libheif-examples libheif-plugin-x265 libheif-plugin-libde265 libwebp-dev webp python3-pil fonts-dejavu-core
       - run: make check && make build/heif-first-host && python3 tests/heif.py
+      - run: make render-check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photos-renderer-screenshots
+          path: build/rendered/*.png
+          if-no-files-found: error
   q2:
     runs-on: ubuntu-24.04
     env:

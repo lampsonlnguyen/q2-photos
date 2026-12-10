@@ -40,7 +40,7 @@ int main(void){
  tile_state[4]=1;thumbs[4][0]=123;move_selection(1);
  assert(selected==12&&first==4&&tile_state[0]==1&&thumbs[0][0]==123);
  switch_layout();assert(saved.layout==1&&selected==12&&first==9);
- render();move_selection(1);assert(flow_active);int old=flow_pos;flow_tick(flow_start+FLOW_MS/2);assert(flow_pos>old&&flow_pos<flow_target());render();flow_tick(flow_start+FLOW_MS);assert(flow_hit(187,145)==selected);assert(flow_hit(187,265)==-1);render();switch_layout();assert(saved.layout==0&&first%4==0);
+ render();move_selection(1);assert(flow_active);int old=flow_pos;flow_tick(flow_start+FLOW_MS/2);assert(flow_pos>old&&flow_pos<flow_target());render();int pose=flow_pos;move_selection(1);assert(flow_active&&flow_from==pose);flow_tick(flow_start+FLOW_MS);assert(flow_hit(187,145)==selected);assert(flow_hit(187,265)==-1);render();switch_layout();assert(saved.layout==0&&first%4==0);
  input("t d 46 45");input("t u 46 45");assert(screen==VIEW);back();assert(screen==GRID);
  /* Legacy library state files load without losing favorites or recent history. */
  FILE *legacy=fopen(state,"wb");assert(legacy);assert(fwrite(&saved,1,offsetof(State,layout),legacy)==offsetof(State,layout));fclose(legacy);

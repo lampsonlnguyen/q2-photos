@@ -50,6 +50,13 @@ build/ui-test: tests/ui.c src/photos.c src/qoi.h src/metadata.h src/look.h build
 build/webp-decode-host: src/webp-decode.c src/metadata.h
 	mkdir -p build
 	$(CC) -O2 -Wall -Wextra -o $@ $< -lwebpdemux -lwebp
+build/render-test: tests/render.c src/photos.c src/qoi.h src/metadata.h src/look.h build/font-generated.h build/q2-faces.h
+	mkdir -p build
+	$(CC) -Ibuild -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -o $@ $<
+render-check: build/render-test
+	mkdir -p build/rendered
+	./build/render-test build/rendered
+	python3 -c 'from PIL import Image; from pathlib import Path; [(Image.open(p).save(p.with_suffix(".png")), p.unlink()) for p in Path("build/rendered").glob("*.ppm")]'
 check: build/photos-host build/ui-test build/webp-decode-host
 	./build/ui-test
 	python3 tests/smoke.py

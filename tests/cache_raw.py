@@ -27,6 +27,11 @@ with tempfile.TemporaryDirectory() as d:
     ]:
         p=root/name;p.write_bytes(pixel*4);run("--preview",p,out,env=env)
         assert out.read_bytes()[pos:pos+3]==expected,name
+    wallpaper=root/"wallpaper.rgb565";wallpaper.write_bytes(b"\0\xf8"*(375*320))
+    run("--preview",wallpaper,out,env=env)
+    assert out.read_bytes()[pos:pos+3]==bytes([255,0,0])
+    wallpaper.write_bytes(b"\0"*100)
+    assert subprocess.run([app,"--preview",wallpaper,out],env=env,timeout=15).returncode!=0
     run("--thumbnail",raw,out,env=env)
     before=out.read_bytes();assert len(before)==88*76*3
     cache=root/"cache.bin";assert 0<cache.stat().st_size<=512*(32+88*76*3)
