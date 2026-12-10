@@ -17,6 +17,13 @@ with tempfile.TemporaryDirectory() as temp:
     raw.write_bytes(b"\x00\xf8" * 4)
     listed = subprocess.check_output([app, "--list", root], text=True).splitlines()
     assert len(listed) == 7, listed
+    assert str(root / "nested" / "c.gif") in listed
+    upper = root / "nested" / "deep" / "UPPER.GIF"
+    upper.touch()
+    (root / ".cache" / "hidden.gif").touch()
+    (root / "nested" / "fake.gif.txt").touch()
+    gifs = subprocess.check_output([app, "--list-gifs", root], text=True).splitlines()
+    assert set(gifs) == {str(upper), str(root / "nested" / "c.gif")}, gifs
     assert str(raw) in listed
     assert not any("hidden" in s for s in listed)
     out = root / "preview.raw"

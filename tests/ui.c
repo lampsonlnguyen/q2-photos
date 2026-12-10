@@ -67,6 +67,14 @@ int main(void){
  saved.layout=1;saved.nfav=0;state_load();assert(saved.layout==0&&saved.nfav==1&&saved.animation_speed==0);
  saved.layout=1;legacy=fopen(state,"wb");assert(legacy);assert(fwrite(&saved,1,offsetof(State,animation_speed),legacy)==offsetof(State,animation_speed));fclose(legacy);
  saved.layout=0;saved.animation_speed=1;state_load();assert(saved.layout==1&&saved.animation_speed==0&&saved.nfav==1);
+ /* GIF collection uses the actual scanned order, independent of sort/layout. */
+ assert(append("/photos/anim.gif",&st));assert(append("/photos/UPPER.GIF",&st));
+ assert(append("/photos/notgif.jpg",&st));
+ assert(native_entry("gifs","")==1);native_open_collection();
+ assert(screen==GRID&&hi==2&&!strcmp(collection_title,"GIFs"));
+ assert(is_gif(at(0)->path)&&is_gif(at(1)->path));render();
+ open_view();assert(screen==VIEW&&options_count()==7);
+ back();back();assert(stopping);stopping=0;native_mode=0;
  free(order);free(albums);for(int i=0;i<count;i++)free(photos[i].path);free(photos);
  unlink(state);rmdir(dir);
  puts("Gallery navigation, favorites persistence, recent history, sorting, zoom and rotation passed.");

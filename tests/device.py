@@ -27,6 +27,13 @@ with tempfile.TemporaryDirectory() as d:
     raw=photos/"red_2x2.rgb565";raw.write_bytes(b"\0\xf8"*4)
     (photos/"nested").mkdir()
     (photos/"nested"/"a.png").touch()
+    gif_lower=photos/"nested"/"visible.gif";gif_upper=photos/"UPPER.GIF"
+    Image.new("RGB",(16,16),"red").save(gif_lower)
+    Image.new("RGB",(16,16),"blue").save(gif_upper,format="GIF")
+    (photos/".cache").mkdir();(photos/".cache"/"hidden.gif").touch()
+    (photos/"fake.gif.txt").touch()
+    gifs=subprocess.check_output(qemu+[str(q2/"q2-qphotos"),"--list-gifs",str(photos)],text=True,timeout=15).splitlines()
+    assert set(gifs)=={str(gif_lower),str(gif_upper)},gifs
     listing=subprocess.check_output(qemu+[str(q2/"q2-qphotos"),"--list",str(photos)],text=True,timeout=15)
     if str(raw) not in listing or "a.png" not in listing:
         subprocess.run(qemu+["-strace",str(q2/"q2-qphotos"),"--list",str(photos)],timeout=15)

@@ -63,6 +63,7 @@ static const char *raw_format(const char *p){
  if(eq(e,"rgb888")||eq(e,"rgb24"))return "rgb24";
  return NULL;
 }
+static int is_gif(const char *p){return eq(ext(p),"gif");}
 static int supported(const char *p){
  static const char *formats[]={"jpg","jpeg","jpe","jfif","png","gif","webp","bmp","tif","tiff","ico","ppm","pgm","pbm","pnm","tga","qoi"};
  if(is_heif(p)||raw_format(p))return 1;
@@ -268,7 +269,7 @@ static int build_order(int a,int b,int mode){
  order=malloc((size_t)(b-a)*sizeof *order);if(!order)return 0;
  int n=0;
  if(mode==2){for(unsigned j=0;j<saved.nrecent;j++)for(int i=a;i<b;i++)if(photos[i].id==saved.recent[j]){order[n++]=i;break;}}
- else {for(int i=a;i<b;i++)if(mode!=1||id_find(saved.fav,saved.nfav,photos[i].id)>=0)order[n++]=i;
+ else {for(int i=a;i<b;i++)if((mode!=1||id_find(saved.fav,saved.nfav,photos[i].id)>=0)&&(mode!=3||is_gif(photos[i].path)))order[n++]=i;
  if(n)qsort(order,n,sizeof *order,compare_order);}
  return n;
 }
@@ -594,7 +595,8 @@ static void image(const uint8_t *p,int sw,int sh,int x,int y,int w,int h,int fac
  * (patch/photos.c to_tiles). Keep the existing bounded RGB preview cache. */
 enum { PH_GRID_X=1, PH_TILE_W=93, PH_TILE_H=80, PH_THUMB_W=85, PH_THUMB_H=72 };
 static int grid_top(void){return bar_height();}
-static const char *menu_items[]={"All Photos","Albums","Favorites","Recently Viewed","Slideshow","Settings","Exit"};
+static const char *menu_items[]={"All Photos","Albums","Favorites","Recently Viewed","Slideshow","Settings","GIFs","Exit"};
+enum { MENU_COUNT=sizeof menu_items/sizeof menu_items[0] };
 static const char *option_items[]={"Resume","Slideshow","Add to Favorites","Zoom","Rotate","Photo Info","Pause Animation"};
 static int options_count(void){return hi>lo&&is_animated(at(selected)->path)?7:6;}
 static const char *option_name(int i){
@@ -656,6 +658,10 @@ static void heart_badge(int x,int y){
   if(a*a+k*k<=10||b*b+k*k<=10||(j>=3&&abs(2*i-11)<=2*(9-j)))pixel(x-6+i,y-5+j,0xffffff);
  }
 }
+/* Distinguish GIF thumbnails even when the first frame is static. */
+static void gif_badge(int x,int y){
+ rounded_rect(x,y,30,18,4,0x171717);centered(y+2,"GIF",0xffffff,1,x+2,x+28);
+}
 static void grid_tile(int i,int x,int y){
  int slot=i-first;
  if(i==selected){
@@ -667,6 +673,7 @@ static void grid_tile(int i,int x,int y){
  if(tile_state[slot]==1)image(thumbs[slot],TW,TH,x+4,y+4,PH_THUMB_W,PH_THUMB_H,1);
  if(id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(x+77,y+15);
  if(tile_state[slot]<0)centered(y+30,"!",look.ink,2,x+4,x+PH_TILE_W-4);
+ if(is_gif(at(i)->path))gif_badge(x+6,y+PH_THUMB_H-16);
 }
 /* Perspective projection adapted from the built-in Cover Flow's pose/project
  * and column rendering conventions (patch/coverflow_render.c). Q8 travel;
@@ -744,6 +751,7 @@ static void flow_cover(int i,int distance){
   }
  }
  if(!distance&&id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(W/2+73,82);
+ if(!distance&&is_gif(at(i)->path))gif_badge(W/2-78,196);
 }
 static int flow_indices(int *indices,int pos){
  int n=0;
@@ -831,7 +839,7 @@ static void render(void){
  }
  if(screen==MENU||screen==ALBUMS){
   status_header(screen==MENU?"Photos":"Albums");
-  int total=screen==MENU?7:album_count,top=screen==MENU?menu_top:album_top,choice=screen==MENU?menu_choice:album_choice;
+  int total=screen==MENU?MENU_COUNT:album_count,top=screen==MENU?menu_top:album_top,choice=screen==MENU?menu_choice:album_choice;
   for(int i=0;i<6&&top+i<total;i++){
    int j=top+i,y=42+i*42;int chosen=j==choice;
    if(chosen)selected_row(y,40);
@@ -844,7 +852,7 @@ static void render(void){
   if(!total)label(20,130,"NO ALBUMS",fg,2);
   return;
  }
- if(hi<=lo){status_header(collection_title);centered(125,"No photos",fg,2,20,W-20);centered(162,"Return to go back",look.quiet,1,20,W-20);return;}
+ if(hi<=lo){status_header(collection_title);centered(125,!strcmp(collection_title,"GIFs")?"No GIF files found":"No photos",fg,2,20,W-20);centered(162,"Return to go back",look.quiet,1,20,W-20);return;}
  if(view){
   if(view_state==1)draw_view_image();
   else if(view_state==0&&preview_ready){
@@ -897,7 +905,7 @@ static void sync_grid(void){
 }
 static void switch_layout(void){saved.layout=!saved.layout;flow_snap();sync_grid();save_due=now_ms()+1500;}
 static void enter_grid(int a,int b,int album,int mode){
- cancel_job();collection_title=album?"Album":mode==1?"Favorites":mode==2?"Recently Viewed":"All Photos";lo=0;hi=build_order(a,b,mode);selected=first=0;from_album=album;screen=GRID;view=0;flow_snap();
+ cancel_job();collection_title=album?"Album":mode==1?"Favorites":mode==2?"Recently Viewed":mode==3?"GIFs":"All Photos";lo=0;hi=build_order(a,b,mode);selected=first=0;from_album=album;screen=GRID;view=0;flow_snap();
  memset(tile_state,0,sizeof tile_state);
 }
 static void open_view(void);
@@ -915,6 +923,7 @@ static void choose(void){
   else if(menu_choice==3)enter_grid(0,count,0,2);
   else if(menu_choice==4){enter_grid(0,count,0,0);if(hi){open_view();slideshow=1;}}
   else if(menu_choice==5){screen=SETTINGS;setting_choice=0;}
+  else if(menu_choice==6)enter_grid(0,count,0,3);
   else stopping=1;
  }else if(screen==ALBUMS&&album_count){
   enter_grid(albums[album_choice].start,albums[album_choice].end,1,0);album_name(album_choice,album_title,sizeof album_title);collection_title=album_title;
@@ -938,7 +947,7 @@ static void choose(void){
 }
 static void move_selection(int delta){
  if(!delta)return;
- if(screen==MENU){menu_choice=wrap(menu_choice+delta,7);if(menu_choice<menu_top)menu_top=menu_choice;if(menu_choice>=menu_top+6)menu_top=menu_choice-5;return;}
+ if(screen==MENU){menu_choice=wrap(menu_choice+delta,MENU_COUNT);if(menu_choice<menu_top)menu_top=menu_choice;if(menu_choice>=menu_top+6)menu_top=menu_choice-5;return;}
  if(screen==OPTIONS){option_choice=wrap(option_choice+delta,options_count());return;}
  if(screen==SETTINGS){setting_choice=wrap(setting_choice+delta,6);return;}
  if(screen==DETAILS)return;
@@ -998,7 +1007,7 @@ static void input(const char *m){
   else if(screen==DETAILS)back();
   else if(screen==MENU||screen==ALBUMS){
    if(abs(dy)>45)move_selection(dy<0?3:-3);
-   else if(abs(dx)<20&&abs(dy)<20&&y>=42){int i=(y-42)/42;if(screen==MENU&&i<6&&menu_top+i<7){menu_choice=menu_top+i;choose();}else if(screen==ALBUMS&&album_top+i<album_count&&i<6){album_choice=album_top+i;choose();}}
+   else if(abs(dx)<20&&abs(dy)<20&&y>=42){int i=(y-42)/42;if(screen==MENU&&i<6&&menu_top+i<MENU_COUNT){menu_choice=menu_top+i;choose();}else if(screen==ALBUMS&&album_top+i<album_count&&i<6){album_choice=album_top+i;choose();}}
   }else if(view){
    if(zoom&&(abs(dx)>15||abs(dy)>15)){pan_x+=dx;pan_y+=dy;last_tap=0;}
    else if(abs(dx)>40&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
@@ -1140,11 +1149,11 @@ int main(int argc,char **argv){
   int rc=preview(argv[2],argv[3],!strcmp(argv[1],"--thumbnail"));if(cache)fclose(cache);return rc;
  }
  const char *root="/mnt/mmc";
- if(argc==3&&(!strcmp(argv[1],"--list")||!strcmp(argv[1],"--albums")))root=argv[2];
- if(argc==3&&(!strcmp(argv[1],"--list")||!strcmp(argv[1],"--albums"))){
+ if(argc==3&&(!strcmp(argv[1],"--list")||!strcmp(argv[1],"--albums")||!strcmp(argv[1],"--list-gifs")))root=argv[2];
+ if(argc==3&&(!strcmp(argv[1],"--list")||!strcmp(argv[1],"--albums")||!strcmp(argv[1],"--list-gifs"))){
   scan(root,0);if(count)qsort(photos,count,sizeof *photos,compare);
   if(!strcmp(argv[1],"--albums")){make_albums();for(int i=0;i<album_count;i++){const char *p=photos[albums[i].start].path;printf("%d %.*s\n",albums[i].end-albums[i].start,(int)parent_len(p),p);}}
-  else for(int i=0;i<count;i++)puts(photos[i].path);
+  else for(int i=0;i<count;i++)if(strcmp(argv[1],"--list-gifs")||is_gif(photos[i].path))puts(photos[i].path);
   for(int i=0;i<count;i++)free(photos[i].path);
   free(photos);free(albums);return truncated?2:0;
  }

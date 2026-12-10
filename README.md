@@ -32,3 +32,6 @@ Photos now uses the same Q2SPOT/1 native list protocol as Mixtape. The firmware 
 
 ### Viewer gestures
 Swipe left/right for neighboring photos, swipe down to return to the gallery (when not zoomed), tap to show/hide the transient photo caption, double-tap for 2× zoom, and hold Centre or long-touch the image for photo options. Grid and Cover Flow retain the built-in four-column geometry and existing preview cache; cached thumbnails appear immediately while a full image decodes. Hold Centre or tap the gallery footer to switch layout.
+
+### Finding GIFs
+Open Photos → GIFs to browse only `.gif` files (case-insensitive). GIF thumbnails are labeled in the grid and the centered Cover Flow image. All Photos continues to include GIFs and other supported images. Put personal GIFs in a visible folder such as `Photos/GIFs` on the SD card; hidden system/app directories (including `.photos` and `.qphotos`) are intentionally excluded. The app's `--list-gifs /mnt/mmc` command lists detected GIF paths for troubleshooting. The stock built-in Photos browser is separate and does not support GIFs.
