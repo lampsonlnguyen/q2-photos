@@ -38,3 +38,5 @@ Open Photos → GIFs to browse only `.gif` files (case-insensitive). GIF thumbna
 
 ### Upgrade from beta 1–6
 The earlier `.qphotos` package used a provisional ID. Back up that folder before upgrading. On compatible firmware, optionally copy its `library-v1.bin` to `.photos/library-v1.bin` **only if no new state file exists**; thumbnails will rebuild. Do not delete existing stock `.photos` contents. Remove the old `.qphotos` application only after confirming the replacement works. Firmware integration is handled by DiamondBond, not this repository.
+
+In Albums or photo Cover Flow, raw wheel travel follows a spring-damped fractional position with acceleration and a curved fast-moving shelf. In the full-screen viewer, rotate the clickwheel forward/backward to browse the next/previous image without returning to the gallery. Adjacent images slide horizontally using the existing preview cache and an on-demand old-frame buffer.

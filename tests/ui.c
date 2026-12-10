@@ -75,6 +75,24 @@ int main(void){
  assert(is_gif(at(0)->path)&&is_gif(at(1)->path));render();
  open_view();assert(screen==VIEW&&options_count()==7);
  back();back();assert(stopping);stopping=0;native_mode=0;
+ /* Full-screen raw wheel movement uses the same next/previous path as swipes. */
+ native_mode=0;enter_grid(0,count,0,0);saved.layout=0;selected=1;open_view();
+ view_state=1;memset(shot,0x4a,sizeof shot);
+ int before_wheel=selected;wheel=0;input("w -28");
+ assert(selected==before_wheel+1&&screen==VIEW&&slide_from&&slide_from[0]==0x4a);
+ preview_ready=1;memset(shot,0x79,TW*TH*3);assert(slide_tick(now_ms()));render();
+ assert(slide_tick(slide_start+PHOTO_SLIDE_MS)&&!slide_from);
+ view_state=1;wheel=0;input("w 28");assert(selected==before_wheel&&screen==VIEW&&slide_from);
+ back();assert(!slide_from&&screen==GRID);
+ /* Raw shelf travel has fractional motion, acceleration, reversal and settling. */
+ FlowThumb f;ft_begin(&f,100,100*256,1000);
+ ft_turn(&f,28,50,200,1016);assert(f.goal>0&&f.goal<1);
+ ft_tick(&f,200,1032);assert(f.pos>0&&f.pos<f.goal);
+ for(int i=0;i<40;i++){ft_turn(&f,40,50,200,1050+i*20);ft_tick(&f,200,1050+i*20);}
+ assert(ft_index(&f,200)>102&&f.arch>0);
+ ft_turn(&f,-40,50,200,1900);assert(f.dir==-1&&f.goal-f.pos<=.5f);
+ for(int i=0;i<100&&f.on;i++)ft_tick(&f,200,1920+i*20);
+ assert(!f.on&&f.vel==0&&f.pos==f.goal);
  /* Build a shelf with 1, 2, 3, 4+ photos and check real collage pixels. */
  for(int k=0;k<4;k++)for(int j=0;j<k+1;j++){char path[80];snprintf(path,sizeof path,"/shelf/%d/%d.jpg",k,j);assert(append(path,&st));}
  qsort(photos,count,sizeof *photos,compare);make_albums();

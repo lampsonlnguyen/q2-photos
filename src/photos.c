@@ -32,6 +32,7 @@
 enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_BYTES=4*1024*1024 };
 #include "chrome.h"
 #include "present.h"
+#include "flow-thumb.h"
 #define SOCKET_PATH "/tmp/q2-photos.input.sock"
 #define HEIF_HELPER "/mnt/mmc/.photos/heif-first"
 #define WEBP_HELPER "/mnt/mmc/.photos/webp-decode"
@@ -450,6 +451,9 @@ static int slide_delay(void){return (int)saved.delay*1000;}
 static int touch_x=-1,touch_y,tap_x,tap_y;
 static long long touch_at,last_tap;
 static int preview_ready;
+static uint8_t *slide_from;
+static int slide_dir;
+static long long slide_start;
 static char album_title[256];
 static uint32_t *fbmem;static unsigned stride;
 static uint32_t fg=0xffffff,bg=0,accent=0x424242;
@@ -609,6 +613,38 @@ static const char *option_name(int i){
  return option_items[i];
 }
 static const char *sort_names[]={"Name A-Z","Newest First","Largest First","Name Z-A"};
+#define PHOTO_SLIDE_MS 180
+static void slide_clear(void){free(slide_from);slide_from=NULL;slide_start=0;}
+static void slide_capture(int dir){
+ if(view_state==1&&!zoom&&!rotation){
+  if(!slide_from)slide_from=malloc(sizeof shot);
+  if(slide_from)memcpy(slide_from,shot,sizeof shot);
+ }else if(zoom||rotation)slide_clear();
+ slide_dir=dir<0?-1:1;slide_start=0;
+}
+static int slide_tick(long long now){
+ if(!slide_from)return 0;
+ if(!slide_start&&(view_state!=0||preview_ready))slide_start=now;
+ if(slide_start&&now-slide_start>=PHOTO_SLIDE_MS){slide_clear();return 1;}
+ return slide_start!=0;
+}
+static void draw_slide(void){
+ int d=0;
+ if(slide_start){long long ms=now_ms()-slide_start;if(ms<0)ms=0;if(ms>PHOTO_SLIDE_MS)ms=PHOTO_SLIDE_MS;
+  d=(int)(W*ft_smooth((float)ms/PHOTO_SLIDE_MS));}
+ for(int x=0;x<W;x++){
+  int oldx=x+slide_dir*d,newx=oldx-slide_dir*W,old=oldx>=0&&oldx<W;
+  uint32_t *dst=fbmem+(size_t)x*stride;
+  for(int y=0;y<H;y++){
+   int sy=H-1-y;
+   const uint8_t *p=NULL;
+   if(old)p=slide_from+3*((size_t)sy*W+oldx);
+   else if(view_state==1)p=shot+3*((size_t)sy*W+newx);
+   else if(view_state==0&&preview_ready)p=shot+3*((size_t)(sy*TH/H)*TW+newx*TW/W);
+   dst[y]=p?0xff000000u|((uint32_t)p[0]<<16)|((uint32_t)p[1]<<8)|p[2]:0xff000000u;
+  }
+ }
+}
 static void draw_view_image(void){
  /* Common full-screen path: no per-pixel division or second screen clear.
   * Walk physical framebuffer rows in display order. */
@@ -685,10 +721,18 @@ static void grid_tile(int i,int x,int y){
 static int flow_from,flow_pos;
 static long long flow_start;
 static int flow_active;
+static FlowThumb thumb;
+static void sync_grid(void);
 static int flow_target(void){return selected*FLOW_ONE;}
-static void flow_snap(void){flow_from=flow_pos=flow_target();flow_active=0;}
+static void flow_snap(void){flow_from=flow_pos=flow_target();flow_active=0;thumb.on=0;thumb.arch=0;}
 static int flow_tick(long long now){
  if(!flow_active)return 0;
+ if(thumb.on){
+  ft_tick(&thumb,hi,now);selected=ft_index(&thumb,hi);
+  flow_pos=thumb.base*FLOW_ONE+ft_round(thumb.pos*FLOW_ONE);
+  if(!thumb.on)flow_snap();
+  sync_grid();return 1;
+ }
  long long elapsed=now-flow_start;
  if(elapsed>=FLOW_MS){flow_snap();return 1;}
  if(elapsed<0)elapsed=0;
@@ -698,6 +742,7 @@ static int flow_tick(long long now){
  return 1;
 }
 static void flow_move(int previous){
+ thumb.on=0;thumb.arch=0;
  int diff=selected-previous;
  if((screen!=ALBUMS&&!saved.layout)||abs(diff)!=1){flow_snap();return;}
  if(!flow_active)flow_pos=previous*FLOW_ONE; /* retain the last rendered pose on retarget */
@@ -727,6 +772,19 @@ static FlowPose flow_pose(int distance){
   int e=t-CF_ONE;p.xc=16*128+(35*e>>12);p.zc=16*77;
   p.bright=e<CF_ONE?b1-((b1-b2)*e>>16):b2;
   if(e>2*CF_ONE)p.bright=p.bright*(5*CF_ONE/2-e)/(CF_ONE/2);
+ }
+ /* Upstream arch_pose: at speed bend the shelf over five albums and
+  * move the facing cover back to the side depth. */
+ if(thumb.on&&thumb.arch>0){
+  float dist=(float)t/CF_ONE;
+  if(dist<5){
+   float u=dist<1?dist:1;
+   int a=(int)((u+(ft_smooth(dist/5)-u)*thumb.arch)*CF_ONE);
+   int j=a>>12,k=a&4095;
+   p.c=cf_cos90[j]+(j<16?((cf_cos90[j+1]-cf_cos90[j])*k>>12):0);
+   p.s=cf_sin90[j]+(j<16?((cf_sin90[j+1]-cf_sin90[j])*k>>12):0);
+   p.zc+=(int)((16*77-p.zc)*thumb.arch);
+  }
  }
  return p;
 }
@@ -867,14 +925,15 @@ static void render(void){
  }
  if(hi<=lo){status_header(collection_title);centered(125,!strcmp(collection_title,"GIFs")?"No GIF files found":"No photos",fg,2,20,W-20);centered(162,"Return to go back",look.quiet,1,20,W-20);return;}
  if(view){
-  if(view_state==1)draw_view_image();
+  if(slide_from){draw_slide();}
+  else if(view_state==1)draw_view_image();
   else if(view_state==0&&preview_ready){
    /* The same RGB buffer is reused: no additional full-frame allocation.
     * A cached thumbnail appears immediately, then the full decode replaces it. */
    image(shot,TW,TH,0,0,W,H,1);
    translucent_caption(120,228,135,28);centered(234,"Loading…",0xffffff,1,126,249);
   }else centered(140,view_state<0?"Cannot open photo":"Loading photo…",0xffffff,2,20,W-20);
-  if(info||view_state!=1){
+  if(!slide_from&&(info||view_state!=1)){
    translucent_caption(36,264,W-72,36);
    snprintf(text,sizeof text,"%d of %d  %s",selected-lo+1,hi-lo,basename_of(at(selected)->path));
    label_clip(48,274,text,0xffffff,2,324);
@@ -903,7 +962,7 @@ static void reset_view(void){
 }
 static int wrap(int x,int n){if(n<=0)return 0;x%=n;return x<0?x+n:x;}
 static int grid_page(void){
- if(screen==ALBUMS||saved.layout){int p=selected-3;if(p<lo)p=lo;if(p>hi-SLOTS)p=hi-SLOTS;return p<lo?lo:p;}
+ if(screen==ALBUMS||saved.layout){int center=thumb.on?(flow_pos+FLOW_ONE/2)/FLOW_ONE:selected;int p=center-3;if(p<lo)p=lo;if(p>hi-SLOTS)p=hi-SLOTS;return p<lo?lo:p;}
  int p=lo+((first-lo)/COLS)*COLS;
  if(selected<p)p=lo+((selected-lo)/COLS)*COLS;
  else if(selected>=p+SLOTS)p=lo+((selected-lo)/COLS)*COLS-(ROWS-1)*COLS;
@@ -915,6 +974,12 @@ static void sync_grid(void){
  if(p>old){for(int i=0;i<SLOTS;i++){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];collage_done[i]=masks[j];}}}
  else {for(int i=SLOTS-1;i>=0;i--){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];collage_done[i]=masks[j];}}}
  first=p;
+}
+static void flow_wheel(int travel,long long now){
+ if(hi<=lo)return;
+ if(!thumb.on)ft_begin(&thumb,selected,flow_pos,now);
+ int pct=look.wheel_step>0?(28*16*50+look.wheel_step/2)/look.wheel_step:50;
+ ft_turn(&thumb,travel,pct,hi,now);selected=ft_index(&thumb,hi);flow_active=1;
 }
 static void switch_layout(void){saved.layout=!saved.layout;flow_snap();sync_grid();save_due=now_ms()+1500;}
 static void enter_grid(int a,int b,int album,int mode){
@@ -928,7 +993,7 @@ static void enter_albums(int index){
 }
 static void open_view(void);
 static void change_zoom(void){
- cancel_job();animation_stop();zoom=!zoom;pan_x=pan_y=0;
+ slide_clear();cancel_job();animation_stop();zoom=!zoom;pan_x=pan_y=0;
  free(zoomshot);zoomshot=NULL;zoom_ready=0;
  if(zoom){zoomshot=malloc((size_t)W*H*12);if(!zoomshot)zoom_ready=-1;}
 }
@@ -973,16 +1038,16 @@ static void move_selection(int delta){
  int next=lo+wrap(selected-lo+delta,hi-lo);
  if(next==selected)return;
  int previous=selected;selected=next;
- if(view){reset_view();reveal_caption();return;}
+ if(view){slide_capture(delta);reset_view();reveal_caption();return;}
  flow_move(previous);sync_grid();
 }
-static void open_view(void){if(hi<=lo)return;screen=VIEW;view=1;reveal_caption();flow_snap();reset_view();}
+static void open_view(void){if(hi<=lo)return;slide_clear();screen=VIEW;view=1;reveal_caption();flow_snap();reset_view();}
 static void back(void){
  last_tap=0;
  if(scanning){stopping=1;return;}
  if(screen==DETAILS||screen==OPTIONS){screen=VIEW;next_slide=now_ms()+slide_delay();return;}
  if(screen==SETTINGS){screen=MENU;return;}
- if(view){cancel_job();animation_stop();screen=GRID;view=slideshow=zoom=zoom_ready=0;free(zoomshot);zoomshot=NULL;flow_snap();sync_grid();}
+ if(view){slide_clear();cancel_job();animation_stop();screen=GRID;view=slideshow=zoom=zoom_ready=0;free(zoomshot);zoomshot=NULL;flow_snap();sync_grid();}
  else if(screen==GRID){cancel_job();flow_snap();if(from_album&&(native_mode==7||!native_mode))enter_albums(album_choice);else if(native_mode)stopping=1;else screen=MENU;}
  else if(screen==ALBUMS){cancel_job();if(native_mode)stopping=1;else screen=MENU;}
  else stopping=1;
@@ -994,6 +1059,7 @@ static void input(const char *m){
   if(!v)return;
   long long now=now_ms();int travel=-v;
   if(travel>200)travel=200;if(travel< -200)travel=-200;
+  if(!scanning&&(screen==ALBUMS||(screen==GRID&&saved.layout))){flow_wheel(travel,now);wheel=0;return;}
   if(!last_wheel||now-last_wheel>140||(wheel&&((travel<0)!=(wheel<0))))wheel=0;
   last_wheel=now;wheel+=travel*16;
   int step=look.wheel_step>0?look.wheel_step:28*16;
@@ -1004,7 +1070,7 @@ static void input(const char *m){
   if(v==218&&kind=='u'){long long held=centre_down<0?0:now_ms()-centre_down;centre_down=-1;
    if(scanning){}else if(screen==MENU||screen==ALBUMS||screen==OPTIONS||screen==SETTINGS)choose();
    else if(screen==DETAILS)back();
-   else if(!view){if(held>=600&&screen==GRID&&hi>lo)switch_layout();else open_view();}else if(held>=600){screen=OPTIONS;option_choice=option_top=0;cancel_job();animation_stop();}else {if(info){info=0;caption_until=0;}else reveal_caption();}}
+   else if(!view){if(held>=600&&screen==GRID&&hi>lo)switch_layout();else open_view();}else if(held>=600){slide_clear();screen=OPTIONS;option_choice=option_top=0;cancel_job();animation_stop();}else {if(info){info=0;caption_until=0;}else reveal_caption();}}
   if(v==170&&kind=='u')back();
   return;
  }
@@ -1019,7 +1085,7 @@ static void input(const char *m){
   else if(screen==DETAILS)back();
   else if(screen==ALBUMS){
    if(abs(dx)>35&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
-   else if(abs(dx)<20&&abs(dy)<20){int hit=flow_hit(x,y);if(hit==selected)choose();else if(hit>=lo&&hit<hi)move_selection(hit-selected);}
+   else if(abs(dx)<20&&abs(dy)<20){int hit=flow_hit(x,y);if(hit>=lo&&hit<hi){if(hit==selected)choose();else {selected=hit;flow_snap();sync_grid();}}}
   }else if(screen==MENU){
    if(abs(dy)>45)move_selection(dy<0?3:-3);
    else if(abs(dx)<20&&abs(dy)<20&&y>=42){int i=(y-42)/42;if(i<6&&menu_top+i<MENU_COUNT){menu_choice=menu_top+i;choose();}}
@@ -1029,7 +1095,7 @@ static void input(const char *m){
    else if(dy>65&&dy>abs(dx)){back();}
    else if(abs(dy)<20&&abs(dx)<20){
     long long now=now_ms();
-    if(now-touch_at>=600){screen=OPTIONS;option_choice=option_top=0;cancel_job();animation_stop();last_tap=0;}
+    if(now-touch_at>=600){slide_clear();screen=OPTIONS;option_choice=option_top=0;cancel_job();animation_stop();last_tap=0;}
     else if(last_tap&&now-last_tap<=350&&abs(x-tap_x)<32&&abs(y-tap_y)<32){
      change_zoom();last_tap=0;reveal_caption();
     }else {last_tap=now;tap_x=x;tap_y=y;if(info){info=0;caption_until=0;}else reveal_caption();}
@@ -1038,7 +1104,7 @@ static void input(const char *m){
   else if(saved.layout){
    if(abs(dx)>35&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
    else if(abs(dx)<20&&abs(dy)<20&&y>=grid_top()&&y<274&&hi>lo){
-    int hit=flow_hit(x,y);if(hit==selected)open_view();else if(hit>=lo&&hit<hi)move_selection(hit-selected);
+    int hit=flow_hit(x,y);if(hit>=lo&&hit<hi){if(hit==selected)open_view();else {selected=hit;flow_snap();sync_grid();}}
    }
   }else if(abs(dy)>45)move_selection(dy<0?COLS:-COLS);
   else if(abs(dx)<20&&abs(dy)<20&&y>=grid_top()&&y<grid_top()+ROWS*PH_TILE_H&&x>=PH_GRID_X&&x<PH_GRID_X+COLS*PH_TILE_W){
@@ -1070,7 +1136,7 @@ static void collage_put(int slot,int part,int n,const uint8_t *src){
 }
 static int collage_pending(void){
  for(int i=first;i<hi&&i<first+SLOTS;i++)
-  if(abs(i-selected)<=4&&collage_done[i-first]!=(1u<<collage_parts(i))-1)return 1;
+  if(abs(i-(thumb.on?(flow_pos+FLOW_ONE/2)/FLOW_ONE:selected))<=4&&collage_done[i-first]!=(1u<<collage_parts(i))-1)return 1;
  return 0;
 }
 static int update_collages(void){
@@ -1084,7 +1150,8 @@ static int update_collages(void){
  /* First populate the visible covers, then fill the rest of each mosaic. */
  int changed=0,missing=-1,part_missing=0;
  for(int part=0;part<4;part++)for(int k=0;k<9;k++){
-  int i=selected+(k==0?0:(k%2?(k+1)/2:-k/2));
+  int center=thumb.on?(flow_pos+FLOW_ONE/2)/FLOW_ONE:selected;
+  int i=center+(k==0?0:(k%2?(k+1)/2:-k/2));
   if(i<first||i>=hi||i>=first+SLOTS)continue;
   int n=collage_parts(i),slot=i-first;
   if(part>=n||(collage_done[slot]&(1u<<part)))continue;
@@ -1121,7 +1188,8 @@ static int update_decode(void){
    * per cached image. Keep one worker for genuinely uncached images. */
   int changed=0,missing=-1;
   for(int k=0;k<SLOTS;k++){
-   int i=(selected-first+k)%SLOTS;if(first+i>=hi||tile_state[i])continue;
+   int center=thumb.on?(flow_pos+FLOW_ONE/2)/FLOW_ONE:selected;
+   int i=(center-first+k)%SLOTS;if(first+i>=hi||tile_state[i])continue;
    if(cache_read(photo_key(at(first+i)->path),thumbs[i])){tile_state[i]=1;changed=1;}
    else if(missing<0)missing=i;
   }
@@ -1131,7 +1199,7 @@ static int update_decode(void){
  return 0;
 }
 static int update_animation(void){
- if(screen!=VIEW||view_state!=1||zoom||anim_disabled||anim_finished)return 0;
+ if(screen!=VIEW||view_state!=1||zoom||slide_from||anim_disabled||anim_finished)return 0;
  if(anim.fd<0){
   if(!is_animated(at(selected)->path)){anim_finished=1;return 0;}
   if(!animation_start(at(selected)->path)){anim_finished=1;return 0;}
@@ -1255,12 +1323,13 @@ int main(int argc,char **argv){
    int delta=saved.shuffle&&hi-lo>1?1+rand()%(hi-lo-1):1;move_selection(delta);next_slide=now_ms()+slide_delay();dirty=1;
   }
   if((screen==ALBUMS||(screen==GRID&&saved.layout))&&flow_active&&flow_tick(now_ms()))dirty=1;
+  if(screen==VIEW&&slide_tick(now_ms()))dirty=1;
   if(dirty){fbmem=presenter_begin(&display,&stride);render();presenter_show(&display);dirty=0;}
   int pending=job.pid>0||scanning||anim.fd>=0||(screen==ALBUMS&&collage_pending());
   if(screen==GRID&&!pending)for(int i=0;i<SLOTS&&first+i<hi;i++)if(!tile_state[i])pending=1;
   if(screen==VIEW&&(!view_state||(zoom&&zoomshot&&!zoom_ready&&view_state==1)))pending=1;
   struct pollfd p[2]={{input_fd,POLLIN,0},{-1,POLLIN,0}};
-  int timeout=scanning?1:(screen==ALBUMS||(screen==GRID&&saved.layout))&&flow_active?33:anim.fd>=0?animation_wait(now_ms()):pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000;
+  int timeout=scanning?1:screen==VIEW&&slide_start?16:(screen==ALBUMS||(screen==GRID&&saved.layout))&&flow_active?33:anim.fd>=0?animation_wait(now_ms()):pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000;
   if(anim.fd>=0&&anim.used<sizeof shot&&!anim.eof)p[1].fd=anim.fd;
   if(screen==VIEW&&slideshow&&view_state){long long left=next_slide-now_ms();if(left<0)left=0;if(timeout<0||left<timeout)timeout=(int)left;}
   if(screen==VIEW&&info&&caption_until){long long left=caption_until-now_ms();if(left<0)left=0;if(timeout<0||left<timeout)timeout=(int)left;}
@@ -1270,6 +1339,6 @@ int main(int argc,char **argv){
    for(int k=0;k<32&&!stopping;k++){char msg[80];ssize_t n=recv(input_fd,msg,sizeof msg-1,MSG_DONTWAIT);if(n<=0)break;msg[n]=0;input(msg);dirty=1;}
   }else if(r<0&&errno!=EINTR)break;
  }
- cancel_job();animation_stop();if(save_due)(void)state_save();scan_close();free(order);free(zoomshot);if(cache)fclose(cache);for(int i=0;i<count;i++)free(photos[i].path);free(photos);free(albums);
+ slide_clear();cancel_job();animation_stop();if(save_due)(void)state_save();scan_close();free(order);free(zoomshot);if(cache)fclose(cache);for(int i=0;i<count;i++)free(photos[i].path);free(photos);free(albums);
  presenter_close(&display);munmap(map,f.smem_len);close(fb);close(input_fd);unlink(SOCKET_PATH);return 0;
 }

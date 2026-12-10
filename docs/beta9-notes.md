@@ -1,0 +1,3 @@
+# Q2 Photos v0.1.0 Beta 9
+
+Full-screen clickwheel and swipe navigation advances or goes back without leaving the viewer, with an iPod-style horizontal slide and old-image hold until the new preview is ready. Cover Flow now follows raw wheel travel with the upstream damped follower, acceleration, detents, reversal and fast-motion arch. Album collages, native menus, GIF timing and canonical .photos/q2-photos packaging remain. The card protocol lacks wheel-held/contact state, so release is inferred from 60ms inactivity; the AWTK letter-jump/fold sequence is not included. Host regression and MIPS build gate release; physical Q2 verification remains necessary. No firmware changes.
