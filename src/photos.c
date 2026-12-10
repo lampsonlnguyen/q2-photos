@@ -74,7 +74,7 @@ static int supported(const char *p){
 static int append(const char *p,const struct stat *st){
  size_t n=strlen(p)+1;
  if(count>=MAX_FILES||path_bytes+n>MAX_PATH_BYTES){truncated=1;return 0;}
- if(count==capacity){int next=capacity?capacity*2:128;Photo *q=realloc(photos,(size_t)next*sizeof *q);if(!q){truncated=1;return 0;}photos=q;capacity=next;}
+ if(count==capacity){int next=capacity?capacity*2:128;if(next>MAX_FILES)next=MAX_FILES;Photo *q=realloc(photos,(size_t)next*sizeof *q);if(!q){truncated=1;return 0;}photos=q;capacity=next;}
  char *copy=strdup(p);if(!copy){truncated=1;return 0;}
  photos[count++]=(Photo){copy,hash_bytes(UINT64_C(14695981039346656037),p,n-1),st->st_size,st->st_mtime};path_bytes+=n;return 1;
 }
@@ -96,7 +96,11 @@ static void scan_slice(void){
   if(!e){closedir(d->dir);free(d->path);depth--;continue;}
   if(e->d_name[0]=='.'||eq(e->d_name,"System Volume Information")||eq(e->d_name,"$RECYCLE.BIN"))continue;
   char p[4096];int n=snprintf(p,sizeof p,"%s/%s",d->path,e->d_name);if(n<0||(size_t)n>=sizeof p)continue;
-  struct stat st;if(lstat(p,&st))continue;
+  /* Avoid stat calls for the music and other non-image regular files.
+   * FAT/exFAT may return DT_UNKNOWN: retain the original no-follow check. */
+  if(e->d_type==DT_REG&&!supported(p))continue;
+  if(e->d_type!=DT_UNKNOWN&&e->d_type!=DT_REG&&e->d_type!=DT_DIR)continue;
+  struct stat st;if(fstatat(dirfd(d->dir),e->d_name,&st,AT_SYMLINK_NOFOLLOW))continue;
   if(S_ISDIR(st.st_mode))push_dir(p);
   else if(S_ISREG(st.st_mode)&&supported(p))append(p,&st);
  }
@@ -117,7 +121,9 @@ static Album *albums;static int album_count;
 static int same_parent(const char *a,const char *b){size_t n=parent_len(a);return n==parent_len(b)&&!memcmp(a,b,n);}
 static void make_albums(void){
  free(albums);albums=NULL;album_count=0;if(!count)return;
- albums=malloc((size_t)count*sizeof *albums);if(!albums)return;
+ int groups=1;
+ for(int i=1;i<count;i++)if(!same_parent(photos[i-1].path,photos[i].path))groups++;
+ albums=malloc((size_t)groups*sizeof *albums);if(!albums)return;
  for(int i=0;i<count;){int j=i+1;while(j<count&&same_parent(photos[i].path,photos[j].path))j++;
   albums[album_count++]=(Album){i,j};i=j;}
 }
@@ -437,6 +443,8 @@ static int animation_wait(long long now){
 }
 static signed char tile_state[SLOTS],view_state;
 static unsigned char collage_done[SLOTS];
+typedef struct {uint64_t key;unsigned char checked,failed;} CollageCache;
+static CollageCache collage_cache[SLOTS];
 static int collage_part;
 /* Screens: main menu, album picker, grid, viewer. A grid is an index range
  * into the same sorted library, not a second copy of its paths. */
@@ -970,9 +978,9 @@ static int grid_page(void){
 }
 static void sync_grid(void){
  int p=grid_page(),old=first;if(p==old)return;cancel_job();
- signed char states[SLOTS];unsigned char masks[SLOTS];memcpy(states,tile_state,sizeof states);memcpy(masks,collage_done,sizeof masks);memset(tile_state,0,sizeof tile_state);memset(collage_done,0,sizeof collage_done);
- if(p>old){for(int i=0;i<SLOTS;i++){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];collage_done[i]=masks[j];}}}
- else {for(int i=SLOTS-1;i>=0;i--){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];collage_done[i]=masks[j];}}}
+ signed char states[SLOTS];unsigned char masks[SLOTS];CollageCache keys[SLOTS];memcpy(states,tile_state,sizeof states);memcpy(masks,collage_done,sizeof masks);memcpy(keys,collage_cache,sizeof keys);memset(tile_state,0,sizeof tile_state);memset(collage_done,0,sizeof collage_done);memset(collage_cache,0,sizeof collage_cache);
+ if(p>old){for(int i=0;i<SLOTS;i++){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];collage_done[i]=masks[j];collage_cache[i]=keys[j];}}}
+ else {for(int i=SLOTS-1;i>=0;i--){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];collage_done[i]=masks[j];collage_cache[i]=keys[j];}}}
  first=p;
 }
 static void flow_wheel(int travel,long long now){
@@ -989,7 +997,7 @@ static void enter_grid(int a,int b,int album,int mode){
 static void enter_albums(int index){
  cancel_job();animation_stop();free(order);order=NULL;screen=ALBUMS;view=0;from_album=0;
  lo=0;hi=album_count;selected=hi?wrap(index,hi):0;first=grid_page();
- memset(tile_state,0,sizeof tile_state);memset(collage_done,0,sizeof collage_done);flow_snap();
+ memset(tile_state,0,sizeof tile_state);memset(collage_done,0,sizeof collage_done);memset(collage_cache,0,sizeof collage_cache);flow_snap();
 }
 static void open_view(void);
 static void change_zoom(void){
@@ -1042,6 +1050,19 @@ static void move_selection(int delta){
  flow_move(previous);sync_grid();
 }
 static void open_view(void){if(hi<=lo)return;slide_clear();screen=VIEW;view=1;reveal_caption();flow_snap();reset_view();}
+static void resume_view(void){
+ /* Recent history already holds stable path IDs, so no second database. */
+ int index=-1;
+ for(unsigned j=0;j<saved.nrecent&&index<0;j++)for(int i=0;i<count;i++)
+  if(photos[i].id==saved.recent[j]){index=i;break;}
+ if(index<0){enter_grid(0,0,0,0);collection_title="Continue Viewing";return;}
+ int a=0,b=count,album=-1;
+ for(int i=0;i<album_count;i++)if(index>=albums[i].start&&index<albums[i].end){album=i;a=albums[i].start;b=albums[i].end;break;}
+ enter_grid(a,b,album>=0,0);
+ if(album>=0){album_choice=album;album_name(album,album_title,sizeof album_title);collection_title=album_title;}
+ for(int i=0;i<hi;i++)if(order[i]==index){selected=i;break;}
+ sync_grid();open_view();
+}
 static void back(void){
  last_tap=0;
  if(scanning){stopping=1;return;}
@@ -1117,6 +1138,32 @@ static void input(const char *m){
  * 1 photo fills the cover; 2 use halves; 3 use a large left panel;
  * 4 use a 2x2 mosaic. No extra decoded image pool or worker. */
 static int collage_parts(int album){int n=albums[album].end-albums[album].start;return n<4?n:4;}
+/* Version the composition, and include every source thumbnail's key.
+ * Store in the existing bounded cache: no extra image allocations or files. */
+static uint64_t collage_key(int i){
+ int n=collage_parts(i);if(n<2)return 0;
+ uint64_t h=UINT64_C(0x434f4c4c41474501);
+ h=hash_bytes(h,&n,sizeof n);
+ for(int j=0;j<n;j++){
+  uint64_t k=photo_key(photos[albums[i].start+j].path);if(!k)return 0;
+  h=hash_bytes(h,&k,sizeof k);
+ }
+ return h?h:1;
+}
+static int collage_cached(int i){
+ int slot=i-first;CollageCache *c=&collage_cache[slot];
+ if(c->checked)return 0;
+ c->checked=1;
+ if(!cache)return 0;
+ c->key=collage_key(i);
+ if(!c->key||!cache_read(c->key,thumbs[slot]))return 0;
+ collage_done[slot]=(1u<<collage_parts(i))-1;tile_state[slot]=1;return 1;
+}
+static void collage_cache_complete(int slot){
+ CollageCache *c=&collage_cache[slot];
+ if(c->checked&&!c->failed&&c->key&&collage_done[slot]==(1u<<collage_parts(first+slot))-1&&c->key==collage_key(first+slot))
+  cache_write(c->key,thumbs[slot]);
+}
 static void collage_put(int slot,int part,int n,const uint8_t *src){
  if(!collage_done[slot])memset(thumbs[slot],0x33,sizeof thumbs[slot]);
  int x=0,y=0,w=TW,h=TH;
@@ -1132,7 +1179,8 @@ static void collage_put(int slot,int part,int n,const uint8_t *src){
    memcpy(thumbs[slot]+3*((size_t)(y+yy)*TW+x+xx),p,3);
   }
  }
- collage_done[slot]|=1u<<part;tile_state[slot]=1;
+ if(!src)collage_cache[slot].failed=1;
+ collage_done[slot]|=1u<<part;tile_state[slot]=1;collage_cache_complete(slot);
 }
 static int collage_pending(void){
  for(int i=first;i<hi&&i<first+SLOTS;i++)
@@ -1143,12 +1191,17 @@ static int update_collages(void){
  if(job.pid){
   int i=job.index,part=collage_part;uint64_t key=job.key;int done=finish_job(shot);
   if(!done)return 0;
-  if(done==1)cache_write(key,shot);
-  if(i>=first&&i<hi&&i<first+SLOTS)collage_put(i-first,part,collage_parts(i),done==1?shot:NULL);
+  if(i>=first&&i<hi&&i<first+SLOTS){
+   if(done==1&&key==photo_key(photos[albums[i].start+part].path))cache_write(key,shot);
+   else done=-1;
+   collage_put(i-first,part,collage_parts(i),done==1?shot:NULL);
+  }
   return 1;
  }
  /* First populate the visible covers, then fill the rest of each mosaic. */
  int changed=0,missing=-1,part_missing=0;
+ int visible=thumb.on?(flow_pos+FLOW_ONE/2)/FLOW_ONE:selected;
+ for(int i=first;i<hi&&i<first+SLOTS;i++)if(abs(i-visible)<=4&&collage_cached(i))changed=1;
  for(int part=0;part<4;part++)for(int k=0;k<9;k++){
   int center=thumb.on?(flow_pos+FLOW_ONE/2)/FLOW_ONE:selected;
   int i=center+(k==0?0:(k%2?(k+1)/2:-k/2));
@@ -1232,7 +1285,7 @@ static void theme(void){
 }
 #include "native-pages.h"
 static int preview(const char *path,const char *output,int thumb){
- static uint8_t pixels[W*H*3];int w=thumb?TW:W,h=thumb?TH:H;
+ uint8_t *pixels=shot;int w=thumb?TW:W,h=thumb?TH:H;
  uint64_t key=thumb?photo_key(path):0;
  if(thumb&&cache_read(key,pixels))goto write;
  if(!start_job(path,0,w,h))return 1;

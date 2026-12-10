@@ -36,6 +36,8 @@ jobs:
           python3 tests/package.py
           file dist/.photos/q2-photos | grep -E 'ELF 32-bit LSB.*MIPS'
           ls -lh dist/.photos/q2-photos dist/.photos/webp-decode dist/.photos/heif-first
+          test "$(stat -c %s dist/.photos/q2-photos)" -le 300000
+          mipsel-linux-gnu-size dist/.photos/q2-photos
           file dist/.photos/heif-first | grep -E "ELF 32-bit LSB.*MIPS"
           file dist/.photos/webp-decode | grep -E "ELF 32-bit LSB.*MIPS"
           file dist/.photos/icon.png | grep -F "52 x 52"
@@ -47,7 +49,7 @@ jobs:
           path: dist/q2-photos.zip
           if-no-files-found: error
   beta-release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.0-beta.9'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.0-beta.10'
     needs: [host, q2]
     runs-on: ubuntu-24.04
     permissions:
@@ -64,4 +66,4 @@ jobs:
         run: |
           unzip -t dist/q2-photos.zip
           sha256sum dist/q2-photos.zip > dist/q2-photos.zip.sha256
-          gh release create v0.1.0-beta.9 dist/q2-photos.zip dist/q2-photos.zip.sha256 --target "$GITHUB_SHA" --prerelease --title "Q2 Photos v0.1.0 Beta 9" --notes-file docs/beta9-notes.md
+          gh release create v0.1.0-beta.10 dist/q2-photos.zip dist/q2-photos.zip.sha256 --target "$GITHUB_SHA" --prerelease --title "Q2 Photos v0.1.0 Beta 10" --notes-file docs/beta10-notes.md

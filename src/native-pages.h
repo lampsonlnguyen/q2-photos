@@ -51,6 +51,7 @@ static int native_entry(const char *uri,const char *ctx){
  else if(!strcmp(uri,"slideshow"))native_mode=4;
  else if(!strcmp(uri,"gifs"))native_mode=6;
  else if(!strcmp(uri,"albums"))native_mode=7;
+ else if(!strcmp(uri,"resume"))native_mode=8;
  else if(!strcmp(uri,"album")&&ctx&&strlen(ctx)==16){
   for(int i=0;i<16;i++)if(native_hex(ctx[i])<0)return -1;
   memcpy(native_album,ctx,17);native_mode=5;
@@ -59,6 +60,7 @@ static int native_entry(const char *uri,const char *ctx){
 }
 static void native_open_collection(void){
  if(!native_mode)return;
+ if(native_mode==8){resume_view();return;}
  if(native_mode==7){enter_albums(0);return;}
  if(native_mode==5){
   for(int i=0;i<album_count;i++){
@@ -72,11 +74,11 @@ static void native_open_collection(void){
 }
 static const char *native_root="/mnt/mmc";
 static int native_indexed;
-static void native_scan(void){
+static void native_clear_index(void){
  scan_close();for(int i=0;i<count;i++)free(photos[i].path);
- free(photos);free(albums);photos=NULL;albums=NULL;count=capacity=album_count=truncated=0;path_bytes=0;
- native_indexed=1;scan_begin(native_root);
+ free(photos);free(albums);photos=NULL;albums=NULL;count=capacity=album_count=truncated=0;path_bytes=0;native_indexed=0;
 }
+static void native_scan(void){native_clear_index();native_indexed=1;scan_begin(native_root);}
 static void native_scan_done(void){if(count)qsort(photos,count,sizeof *photos,compare);make_albums();}
 static int native_int(const char *s,int max){if(!s||!*s)return -1;char *end;long n=strtol(s,&end,10);return !*end&&n>=0&&n<=max?(int)n:-1;}
 static void native_settings(NativeReply *r){
@@ -104,8 +106,11 @@ static void native_handle(NativeReply *r,char **a,int n){
  /* Viewer has exited before the firmware requests its list again. Re-read
   * the shared state so settings never overwrite its favorites or history. */
  state_load();
+ /* Native service needs no library index except for legacy album list requests. */
+ if(strcmp(op,"albums")&&native_indexed)native_clear_index();
  if(!strcmp(op,"menu")){
   if(!native_cap("screen")){native_row(r,"info","","Update Q2 Pod","Screen support is required","");return;}
+  if(saved.nrecent)native_row(r,"screen","resume","Continue Viewing","","");
   native_row(r,"screen","all","All Photos","","");
   native_row(r,"screen","albums","Albums","","");
   native_row(r,"screen","gifs","GIFs","","");
@@ -132,7 +137,7 @@ static void native_handle(NativeReply *r,char **a,int n){
  }else if(!strcmp(op,"settings"))native_settings(r);
  else if(!strcmp(op,"sort")||!strcmp(op,"delay")||!strcmp(op,"layout")||!strcmp(op,"speed"))native_choices(r,op);
  else if(!strcmp(op,"shuffle")){saved.shuffle=!saved.shuffle;if(!state_save()){r->status="error";r->msg="Could not save";}}
- else if(!strcmp(op,"rescan")){native_scan();if(!scanning)native_scan_done();r->msg="Scanning Photos";}
+ else if(!strcmp(op,"rescan")){native_clear_index();r->msg="Library refreshed";}
  else if(!strcmp(op,"set")){
   char key[16];int value;char tail;
   if(sscanf(arg,"%15[^:]:%d%c",key,&value,&tail)!=2||value<0){r->status="bad";return;}

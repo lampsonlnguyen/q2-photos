@@ -104,6 +104,29 @@ int main(void){
  assert(thumbs[slot][3*((TH-5)*TW+5)]==140&&thumbs[slot][3*((TH-5)*TW+TW-5)]==190);
  render();int before=selected;choose();assert(screen==GRID&&hi>=4);back();assert(screen==ALBUMS&&selected==before);
  back();assert(stopping);stopping=0;native_mode=0;
+ /* Resume the last successfully viewed image in its original folder. */
+ saved.nrecent=0;remember(photos[albums[0].start].id);
+ assert(native_entry("resume","")==1);native_open_collection();
+ assert(screen==VIEW&&at(selected)->id==saved.recent[0]&&hi==albums[0].end-albums[0].start);
+ back();back();assert(stopping);stopping=0;native_mode=0;
+ saved.nrecent=1;saved.recent[0]=0;native_entry("resume","");native_open_collection();assert(screen==GRID&&!hi);native_mode=0;
+ /* Real file metadata invalidates the completed mosaic in the same cache. */
+ char cpath[4096],p1[4096],p2[4096];snprintf(cpath,sizeof cpath,"%s/cache",dir);
+ snprintf(p1,sizeof p1,"%s/a.jpg",dir);snprintf(p2,sizeof p2,"%s/b.jpg",dir);
+ FILE *fp=fopen(p1,"wb");assert(fp);fputs("a",fp);fclose(fp);fp=fopen(p2,"wb");assert(fp);fputs("b",fp);fclose(fp);
+ assert(!stat(p1,&st)&&append(p1,&st));assert(!stat(p2,&st)&&append(p2,&st));
+ qsort(photos,count,sizeof *photos,compare);make_albums();
+ int ci=-1;for(int i=0;i<album_count;i++)if(!strcmp(photos[albums[i].start].path,p1))ci=i;
+ assert(ci>=0);cache_open(cpath);assert(cache);enter_albums(ci);slot=ci-first;
+ assert(!collage_cached(ci));uint64_t key=collage_cache[slot].key;assert(key);
+ memset(shot,37,CACHE_PIXELS);collage_put(slot,0,2,shot);
+ memset(shot,73,CACHE_PIXELS);collage_put(slot,1,2,shot);
+ assert(collage_done[slot]==3);enter_albums(ci);slot=ci-first;assert(collage_cached(ci));
+ assert(thumbs[slot][3*(4*TW+4)]==37&&thumbs[slot][3*(4*TW+TW-4)]==73);
+ fp=fopen(p2,"ab");assert(fp);fputs("changed",fp);fclose(fp);
+ enter_albums(ci);slot=ci-first;assert(!collage_cached(ci)&&collage_cache[slot].key!=key);
+ memset(shot,99,CACHE_PIXELS);collage_put(slot,0,2,shot);collage_put(slot,1,2,NULL);
+ enter_albums(ci);assert(!collage_cached(ci));fclose(cache);cache=NULL;unlink(cpath);unlink(p1);unlink(p2);
  free(order);free(albums);for(int i=0;i<count;i++)free(photos[i].path);free(photos);
  unlink(state);rmdir(dir);
  puts("Gallery navigation, favorites persistence, recent history, sorting, zoom and rotation passed.");
