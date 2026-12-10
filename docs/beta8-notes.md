@@ -1,0 +1,3 @@
+# Q2 Photos v0.1.0 Beta 8
+
+Albums opens an animated Q2 Cover Flow shelf instead of a list. Covers are collages of up to four real folder thumbnails, with photo count and album position. Centre opens the selected folder; Return restores the shelf position. Reuses the upstream Q2 Pod fixed-point projection and iPod shelf geometry, the existing thumbnail cache, single decoder worker and double buffering. Native main menu, canonical .photos/q2-photos package and GIF features retained. Host navigation, collage pixel and renderer tests plus MIPS build gate publication. Physical playback/scroll testing still needed. No firmware changes.

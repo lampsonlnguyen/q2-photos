@@ -435,10 +435,12 @@ static int animation_wait(long long now){
  return left<=0?0:left>1000?1000:(int)left;
 }
 static signed char tile_state[SLOTS],view_state;
+static unsigned char collage_done[SLOTS];
+static int collage_part;
 /* Screens: main menu, album picker, grid, viewer. A grid is an index range
  * into the same sorted library, not a second copy of its paths. */
 enum { MENU, ALBUMS, GRID, VIEW, OPTIONS, SETTINGS, DETAILS };
-static int screen=MENU,menu_choice,menu_top,album_choice,album_top,from_album,lo,hi,option_choice,option_top,setting_choice;
+static int screen=MENU,menu_choice,menu_top,album_choice,from_album,lo,hi,option_choice,option_top,setting_choice;
 static int selected,first,view,info=1,zoom,slideshow,wheel,light;
 static int native_mode;
 static char native_album[17];
@@ -697,32 +699,47 @@ static int flow_tick(long long now){
 }
 static void flow_move(int previous){
  int diff=selected-previous;
- if(!saved.layout||abs(diff)!=1){flow_snap();return;}
+ if((screen!=ALBUMS&&!saved.layout)||abs(diff)!=1){flow_snap();return;}
  if(!flow_active)flow_pos=previous*FLOW_ONE; /* retain the last rendered pose on retarget */
  if(abs(flow_target()-flow_pos)>2*FLOW_ONE){flow_snap();return;}
  flow_from=flow_pos;flow_start=now_ms();flow_active=1;
 }
-typedef struct {int xc,zc,c,s,bright,side;} FlowPose;
-/* Sine/cosine at 0..60 degrees in 16 steps; Q12. */
-static const short flow_cos[]={4096,4087,4061,4017,3956,3879,3784,3674,3547,3406,3250,3080,2896,2701,2494,2276,2048};
-static const short flow_sin[]={0,268,535,799,1060,1317,1567,1811,2048,2276,2494,2701,2896,3080,3250,3406,3547};
+/* Port of Q2 Pod patch/coverflow_render.c turn(), pose() (swing=2)
+ * and unproject(); Minimal iPod shelf preset in assets/themes/minimal/theme.xml.
+ * DiamondBond/q2-pod bb5bd8a7b89f049911020f9299c83794d6451b35, GPL-3.0.
+ * 16.16 rotation, 1/16 px geometry; small RGB textures instead of AWTK. */
+#define CF_ONE 65536
+#define CF_ART 160
+#define CF_HALF16 (16*CF_ART/2)
+typedef struct {int xc,zc,c,s,bright,side,eye;} FlowPose;
+static const int cf_cos90[17]={65536,65220,64277,62714,60547,57798,54491,50660,46341,41576,36410,30893,25080,19024,12785,6424,0};
+static const int cf_sin90[17]={0,6424,12785,19024,25080,30893,36410,41576,46341,50660,54491,57798,60547,62714,64277,65220,65536};
 static FlowPose flow_pose(int distance){
- int t=abs(distance),a=t<FLOW_ONE?t:FLOW_ONE,k=a/16,f=a%16;
- int c=flow_cos[k],sn=flow_sin[k];
- if(k<16){c+=(flow_cos[k+1]-c)*f/16;sn+=(flow_sin[k+1]-sn)*f/16;}
- int xc=t<FLOW_ONE?(166*t-42*t*t/FLOW_ONE)/FLOW_ONE:124+42*(t-FLOW_ONE)/FLOW_ONE;
- int zc=t<FLOW_ONE?80*t/FLOW_ONE:80+25*(t-FLOW_ONE)/FLOW_ONE;
- int bright=100-18*t/FLOW_ONE;if(bright<37)bright=37;
- return (FlowPose){xc,zc,c,sn,bright,distance<0?-1:1};
+ int t=abs(distance)*256,a=t<CF_ONE?t:CF_ONE,i=a>>12,f=a&4095;
+ FlowPose p={.eye=16*256,.side=distance<0?-1:1};
+ p.c=cf_cos90[i]+(i<16?((cf_cos90[i+1]-cf_cos90[i])*f>>12):0);
+ p.s=cf_sin90[i]+(i<16?((cf_sin90[i+1]-cf_sin90[i])*f>>12):0);
+ int b1=classic_look(&look)?256:224,b2=classic_look(&look)?256:172;
+ if(t<CF_ONE){
+  p.xc=16*128*t>>16;p.zc=16*77*t>>16;
+  p.bright=256-((256-b1)*t>>16);
+ }else{
+  int e=t-CF_ONE;p.xc=16*128+(35*e>>12);p.zc=16*77;
+  p.bright=e<CF_ONE?b1-((b1-b2)*e>>16):b2;
+  if(e>2*CF_ONE)p.bright=p.bright*(5*CF_ONE/2-e)/(CF_ONE/2);
+ }
+ return p;
 }
-/* Project one texture column through a rotating plane, using an eye at z=300.
- * Both hit testing and drawing use these spans, not arbitrary touch regions. */
-static int flow_project(const FlowPose *p,int u,int *h){
- int den=300+p->zc-u*p->s/4096;if(den<100)den=100;
- *h=150*300/den;
- return W/2+p->side*(p->xc+u*p->c/4096)*300/den;
+static int flow_sample(const FlowPose *p,int x,int *sx,int *h){
+ int dx=(2*(x-W/2)+1)*8*p->side;
+ int den=(p->eye*p->c+dx*p->s)>>16;if(den<=0)return 0;
+ int u=(dx*(p->eye+p->zc)-p->eye*p->xc)/den;
+ if(u< -CF_HALF16||u>=CF_HALF16)return 0;
+ *h=CF_ART*p->eye/(p->eye+p->zc-(u*p->s>>16));
+ int k=(u+CF_HALF16)*TW/(2*CF_HALF16);
+ *sx=p->side>0?k:TW-1-k;return *h>0;
 }
-static int flow_top(int h){return 145-h/2;}
+static int flow_top(int h){return 167-h*64/100;}
 static uint32_t flow_pixel(int slot,int x,int y){
  if(tile_state[slot]!=1)return 0x333333;
  const uint8_t *q=thumbs[slot]+3*((size_t)y*TW+x);return (uint32_t)q[0]<<16|(uint32_t)q[1]<<8|q[2];
@@ -730,28 +747,22 @@ static uint32_t flow_pixel(int slot,int x,int y){
 static void flow_cover(int i,int distance){
  if(i<first||i>=hi||i>=first+SLOTS)return;
  FlowPose p=flow_pose(distance);int slot=i-first;
- for(int tx=0;tx<TW;tx++){
-  int u0=-86+172*tx/TW,u1=-86+172*(tx+1)/TW,h,h1;
-  int x0=flow_project(&p,u0,&h),x1=flow_project(&p,u1,&h1);
-  if(x1<x0){int z=x0;x0=x1;x1=z;}
-  if(x1==x0)continue;
-  if(x0<0)x0=0;if(x1>W)x1=W;
-  int top=flow_top(h),bottom=top+h,reflect=h/3;
-  int sx=p.side>0?tx:TW-1-tx;
-  for(int x=x0;x<x1;x++){
-   for(int y=0;y<h;y++){
-    uint32_t c=flow_pixel(slot,sx,y*TH/h);
-    pixel(x,top+y,mix_color(bg,c,p.bright,100));
-   }
-   for(int y=0;y<reflect&&bottom+y<270;y++){
-    uint32_t c=flow_pixel(slot,sx,TH-1-y*TH/h);
-    unsigned alpha=(unsigned)p.bright*32*(reflect-y)/(reflect*100);
-    pixel(x,bottom+y,mix_color(bg,c,alpha,100));
-   }
+ if(p.bright<=0)return;
+ for(int x=0;x<W;x++){
+  int sx,h;if(!flow_sample(&p,x,&sx,&h))continue;
+  int top=flow_top(h),bottom=top+h,reflect=h*46/CF_ART;
+  for(int y=0;y<h;y++){
+   uint32_t c=flow_pixel(slot,sx,y*TH/h);
+   pixel(x,top+y,p.bright==256?c:mix_color(bg,c,p.bright,256));
+  }
+  for(int y=0;y<reflect&&bottom+y<270;y++){
+   uint32_t c=flow_pixel(slot,sx,TH-1-y*TH/h);
+   unsigned alpha=(unsigned)p.bright*90*(reflect-y)/(reflect*256);
+   pixel(x,bottom+y,mix_color(bg,c,alpha,256));
   }
  }
- if(!distance&&id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(W/2+73,82);
- if(!distance&&is_gif(at(i)->path))gif_badge(W/2-78,196);
+ if(screen!=ALBUMS&&!distance&&id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(W/2+73,82);
+ if(screen!=ALBUMS&&!distance&&is_gif(at(i)->path))gif_badge(W/2-78,196);
 }
 static int flow_indices(int *indices,int pos){
  int n=0;
@@ -766,14 +777,10 @@ static void flow_gallery(void){
  for(int j=0;j<n;j++)flow_cover(idx[j],idx[j]*FLOW_ONE-pos);
 }
 static int flow_hit(int x,int y){
- int idx[SLOTS];int pos=flow_active?flow_pos:flow_target(),n=flow_indices(idx,pos);
+ int idx[SLOTS],pos=flow_active?flow_pos:flow_target(),n=flow_indices(idx,pos);
  for(int j=n-1;j>=0;j--){
-  FlowPose p=flow_pose(idx[j]*FLOW_ONE-pos);
-  for(int tx=0;tx<TW;tx++){
-   int h,h1,x0=flow_project(&p,-86+172*tx/TW,&h),x1=flow_project(&p,-86+172*(tx+1)/TW,&h1);
-   if(x0>x1){int z=x0;x0=x1;x1=z;}
-   if(x>=x0&&x<x1&&y>=flow_top(h)&&y<flow_top(h)+h)return idx[j];
-  }
+  FlowPose p=flow_pose(idx[j]*FLOW_ONE-pos);int sx,h;
+  if(p.bright>0&&flow_sample(&p,x,&sx,&h)&&y>=flow_top(h)&&y<flow_top(h)+h)return idx[j];
  }return -1;
 }
 static Popup current_popup(void){return popup_read(&look,getenv("Q2_POPUP"));}
@@ -837,17 +844,23 @@ static void render(void){
   }
   return;
  }
- if(screen==MENU||screen==ALBUMS){
-  status_header(screen==MENU?"Photos":"Albums");
-  int total=screen==MENU?MENU_COUNT:album_count,top=screen==MENU?menu_top:album_top,choice=screen==MENU?menu_choice:album_choice;
+ if(screen==ALBUMS){
+  status_header("Albums");
+  if(!album_count){centered(125,"No albums",fg,2,20,W-20);centered(162,"Return to go back",look.quiet,1,20,W-20);return;}
+  flow_gallery();rect(0,274,W,46,bg);
+  album_name(selected,text,sizeof text);int inset=corner_x(276,font_size(2));centered(276,text,fg,2,inset,W-inset);
+  int n=albums[selected].end-albums[selected].start;
+  snprintf(text,sizeof text,"%d photo%s  ·  %d of %d",n,n==1?"":"s",selected+1,album_count);
+  inset=corner_x(300,font_size(1));centered(300,text,look.quiet,1,inset,W-inset);return;
+ }
+ if(screen==MENU){
+  status_header("Photos");
+  int total=MENU_COUNT,top=menu_top,choice=menu_choice;
   for(int i=0;i<6&&top+i<total;i++){
    int j=top+i,y=42+i*42;int chosen=j==choice;
    if(chosen)selected_row(y,40);
    uint32_t ink=chosen?look.pick_ink:fg;
-   if(screen==MENU)snprintf(text,sizeof text,"%s",menu_items[j]);
-   else album_name(j,text,sizeof text);
-   label_clip(row_x(),y+(screen==ALBUMS?0:7),text,ink,2,320);chevron(y+20,chosen,ink);
-   if(screen==ALBUMS){snprintf(text,sizeof text,"%d PHOTOS",albums[j].end-albums[j].start);label_clip(row_x(),y+23,text,chosen?ink:look.quiet,1,320);}
+   label_clip(row_x(),y+7,menu_items[j],ink,2,320);chevron(y+20,chosen,ink);
   }
   if(!total)label(20,130,"NO ALBUMS",fg,2);
   return;
@@ -890,7 +903,7 @@ static void reset_view(void){
 }
 static int wrap(int x,int n){if(n<=0)return 0;x%=n;return x<0?x+n:x;}
 static int grid_page(void){
- if(saved.layout){int p=selected-3;if(p<lo)p=lo;if(p>hi-SLOTS)p=hi-SLOTS;return p<lo?lo:p;}
+ if(screen==ALBUMS||saved.layout){int p=selected-3;if(p<lo)p=lo;if(p>hi-SLOTS)p=hi-SLOTS;return p<lo?lo:p;}
  int p=lo+((first-lo)/COLS)*COLS;
  if(selected<p)p=lo+((selected-lo)/COLS)*COLS;
  else if(selected>=p+SLOTS)p=lo+((selected-lo)/COLS)*COLS-(ROWS-1)*COLS;
@@ -898,15 +911,20 @@ static int grid_page(void){
 }
 static void sync_grid(void){
  int p=grid_page(),old=first;if(p==old)return;cancel_job();
- signed char states[SLOTS];memcpy(states,tile_state,sizeof states);memset(tile_state,0,sizeof tile_state);
- if(p>old){for(int i=0;i<SLOTS;i++){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];}}}
- else {for(int i=SLOTS-1;i>=0;i--){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];}}}
+ signed char states[SLOTS];unsigned char masks[SLOTS];memcpy(states,tile_state,sizeof states);memcpy(masks,collage_done,sizeof masks);memset(tile_state,0,sizeof tile_state);memset(collage_done,0,sizeof collage_done);
+ if(p>old){for(int i=0;i<SLOTS;i++){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];collage_done[i]=masks[j];}}}
+ else {for(int i=SLOTS-1;i>=0;i--){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];collage_done[i]=masks[j];}}}
  first=p;
 }
 static void switch_layout(void){saved.layout=!saved.layout;flow_snap();sync_grid();save_due=now_ms()+1500;}
 static void enter_grid(int a,int b,int album,int mode){
  cancel_job();collection_title=album?"Album":mode==1?"Favorites":mode==2?"Recently Viewed":mode==3?"GIFs":"All Photos";lo=0;hi=build_order(a,b,mode);selected=first=0;from_album=album;screen=GRID;view=0;flow_snap();
  memset(tile_state,0,sizeof tile_state);
+}
+static void enter_albums(int index){
+ cancel_job();animation_stop();free(order);order=NULL;screen=ALBUMS;view=0;from_album=0;
+ lo=0;hi=album_count;selected=hi?wrap(index,hi):0;first=grid_page();
+ memset(tile_state,0,sizeof tile_state);memset(collage_done,0,sizeof collage_done);flow_snap();
 }
 static void open_view(void);
 static void change_zoom(void){
@@ -918,7 +936,7 @@ static void choose(void){
  if(scanning)return;
  if(screen==MENU){
   if(menu_choice==0)enter_grid(0,count,0,0);
-  else if(menu_choice==1){screen=ALBUMS;album_choice=album_top=0;}
+  else if(menu_choice==1)enter_albums(0);
   else if(menu_choice==2)enter_grid(0,count,0,1);
   else if(menu_choice==3)enter_grid(0,count,0,2);
   else if(menu_choice==4){enter_grid(0,count,0,0);if(hi){open_view();slideshow=1;}}
@@ -926,7 +944,7 @@ static void choose(void){
   else if(menu_choice==6)enter_grid(0,count,0,3);
   else stopping=1;
  }else if(screen==ALBUMS&&album_count){
-  enter_grid(albums[album_choice].start,albums[album_choice].end,1,0);album_name(album_choice,album_title,sizeof album_title);collection_title=album_title;
+  album_choice=selected;enter_grid(albums[album_choice].start,albums[album_choice].end,1,0);album_name(album_choice,album_title,sizeof album_title);collection_title=album_title;
  }else if(screen==OPTIONS){
   screen=VIEW;
   if(option_choice==1){slideshow=!slideshow;next_slide=now_ms()+slide_delay();}
@@ -951,12 +969,6 @@ static void move_selection(int delta){
  if(screen==OPTIONS){option_choice=wrap(option_choice+delta,options_count());return;}
  if(screen==SETTINGS){setting_choice=wrap(setting_choice+delta,6);return;}
  if(screen==DETAILS)return;
- if(screen==ALBUMS){
-  album_choice=wrap(album_choice+delta,album_count);
-  if(album_choice<album_top)album_top=album_choice;
-  if(album_choice>=album_top+6)album_top=album_choice-5;
-  return;
- }
  if(hi<=lo)return;
  int next=lo+wrap(selected-lo+delta,hi-lo);
  if(next==selected)return;
@@ -971,8 +983,8 @@ static void back(void){
  if(screen==DETAILS||screen==OPTIONS){screen=VIEW;next_slide=now_ms()+slide_delay();return;}
  if(screen==SETTINGS){screen=MENU;return;}
  if(view){cancel_job();animation_stop();screen=GRID;view=slideshow=zoom=zoom_ready=0;free(zoomshot);zoomshot=NULL;flow_snap();sync_grid();}
- else if(screen==GRID){cancel_job();flow_snap();if(native_mode)stopping=1;else screen=from_album?ALBUMS:MENU;}
- else if(screen==ALBUMS)screen=MENU;
+ else if(screen==GRID){cancel_job();flow_snap();if(from_album&&(native_mode==7||!native_mode))enter_albums(album_choice);else if(native_mode)stopping=1;else screen=MENU;}
+ else if(screen==ALBUMS){cancel_job();if(native_mode)stopping=1;else screen=MENU;}
  else stopping=1;
 }
 static void input(const char *m){
@@ -1005,9 +1017,12 @@ static void input(const char *m){
    if(abs(dx)<20&&abs(dy)<20){int i=popup_hit(popup_box(current_popup(),options_count()),x,y);if(i>=0){option_choice=i;choose();}else back();}
   }else if(screen==SETTINGS){if(abs(dx)<20&&abs(dy)<20&&y>=42&&y<294){int i=(y-42)/42;if(i<6){setting_choice=i;choose();}}}
   else if(screen==DETAILS)back();
-  else if(screen==MENU||screen==ALBUMS){
+  else if(screen==ALBUMS){
+   if(abs(dx)>35&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
+   else if(abs(dx)<20&&abs(dy)<20){int hit=flow_hit(x,y);if(hit==selected)choose();else if(hit>=lo&&hit<hi)move_selection(hit-selected);}
+  }else if(screen==MENU){
    if(abs(dy)>45)move_selection(dy<0?3:-3);
-   else if(abs(dx)<20&&abs(dy)<20&&y>=42){int i=(y-42)/42;if(screen==MENU&&i<6&&menu_top+i<MENU_COUNT){menu_choice=menu_top+i;choose();}else if(screen==ALBUMS&&album_top+i<album_count&&i<6){album_choice=album_top+i;choose();}}
+   else if(abs(dx)<20&&abs(dy)<20&&y>=42){int i=(y-42)/42;if(i<6&&menu_top+i<MENU_COUNT){menu_choice=menu_top+i;choose();}}
   }else if(view){
    if(zoom&&(abs(dx)>15||abs(dy)>15)){pan_x+=dx;pan_y+=dy;last_tap=0;}
    else if(abs(dx)>40&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
@@ -1032,7 +1047,61 @@ static void input(const char *m){
   touch_x=-1;
  }
 }
+/* Collage components reuse the existing thumbnail cache and shot scratch.
+ * 1 photo fills the cover; 2 use halves; 3 use a large left panel;
+ * 4 use a 2x2 mosaic. No extra decoded image pool or worker. */
+static int collage_parts(int album){int n=albums[album].end-albums[album].start;return n<4?n:4;}
+static void collage_put(int slot,int part,int n,const uint8_t *src){
+ if(!collage_done[slot])memset(thumbs[slot],0x33,sizeof thumbs[slot]);
+ int x=0,y=0,w=TW,h=TH;
+ if(n==2){w=TW/2;x=part*w;}
+ else if(n==3){w=TW/2;if(part){x=w;h=TH/2;y=(part-1)*h;}}
+ else if(n==4){w=TW/2;h=TH/2;x=(part%2)*w;y=(part/2)*h;}
+ if(n>1){if(x)x++;if(y)y++;if(x+w>TW)w=TW-x;if(y+h>TH)h=TH-y;if(x+w<TW)w--;if(y+h<TH)h--;}
+ if(src){
+  int sw=TW,sh=TH;
+  if(sw*h>sh*w)sw=sh*w/h;else sh=sw*h/w;
+  for(int yy=0;yy<h;yy++)for(int xx=0;xx<w;xx++){
+   const uint8_t *p=src+3*((size_t)((TH-sh)/2+yy*sh/h)*TW+(TW-sw)/2+xx*sw/w);
+   memcpy(thumbs[slot]+3*((size_t)(y+yy)*TW+x+xx),p,3);
+  }
+ }
+ collage_done[slot]|=1u<<part;tile_state[slot]=1;
+}
+static int collage_pending(void){
+ for(int i=first;i<hi&&i<first+SLOTS;i++)
+  if(abs(i-selected)<=4&&collage_done[i-first]!=(1u<<collage_parts(i))-1)return 1;
+ return 0;
+}
+static int update_collages(void){
+ if(job.pid){
+  int i=job.index,part=collage_part;uint64_t key=job.key;int done=finish_job(shot);
+  if(!done)return 0;
+  if(done==1)cache_write(key,shot);
+  if(i>=first&&i<hi&&i<first+SLOTS)collage_put(i-first,part,collage_parts(i),done==1?shot:NULL);
+  return 1;
+ }
+ /* First populate the visible covers, then fill the rest of each mosaic. */
+ int changed=0,missing=-1,part_missing=0;
+ for(int part=0;part<4;part++)for(int k=0;k<9;k++){
+  int i=selected+(k==0?0:(k%2?(k+1)/2:-k/2));
+  if(i<first||i>=hi||i>=first+SLOTS)continue;
+  int n=collage_parts(i),slot=i-first;
+  if(part>=n||(collage_done[slot]&(1u<<part)))continue;
+  const char *path=photos[albums[i].start+part].path;
+  if(cache_read(photo_key(path),shot)){collage_put(slot,part,n,shot);changed=1;}
+  else if(missing<0){missing=i;part_missing=part;}
+ }
+ if(missing>=0){
+  collage_part=part_missing;
+  if(!start_job(photos[albums[missing].start+part_missing].path,missing,TW,TH)){
+   collage_put(missing-first,part_missing,collage_parts(missing),NULL);changed=1;
+  }
+ }
+ return changed;
+}
 static int update_decode(void){
+ if(screen==ALBUMS)return update_collages();
  if(job.pid){
   int i=job.index,w=job.w;uint64_t key=job.key;uint8_t *dst=w==W?shot:w==W*2?zoomshot:thumbs[i-first];
   int done=finish_job(dst);if(!done)return 0;
@@ -1185,13 +1254,13 @@ int main(int argc,char **argv){
   if(screen==VIEW&&slideshow&&view_state&&now_ms()>=next_slide){
    int delta=saved.shuffle&&hi-lo>1?1+rand()%(hi-lo-1):1;move_selection(delta);next_slide=now_ms()+slide_delay();dirty=1;
   }
-  if(screen==GRID&&saved.layout&&flow_active&&flow_tick(now_ms()))dirty=1;
+  if((screen==ALBUMS||(screen==GRID&&saved.layout))&&flow_active&&flow_tick(now_ms()))dirty=1;
   if(dirty){fbmem=presenter_begin(&display,&stride);render();presenter_show(&display);dirty=0;}
-  int pending=job.pid>0||scanning||anim.fd>=0;
+  int pending=job.pid>0||scanning||anim.fd>=0||(screen==ALBUMS&&collage_pending());
   if(screen==GRID&&!pending)for(int i=0;i<SLOTS&&first+i<hi;i++)if(!tile_state[i])pending=1;
   if(screen==VIEW&&(!view_state||(zoom&&zoomshot&&!zoom_ready&&view_state==1)))pending=1;
   struct pollfd p[2]={{input_fd,POLLIN,0},{-1,POLLIN,0}};
-  int timeout=scanning?1:screen==GRID&&saved.layout&&flow_active?33:anim.fd>=0?animation_wait(now_ms()):pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000;
+  int timeout=scanning?1:(screen==ALBUMS||(screen==GRID&&saved.layout))&&flow_active?33:anim.fd>=0?animation_wait(now_ms()):pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000;
   if(anim.fd>=0&&anim.used<sizeof shot&&!anim.eof)p[1].fd=anim.fd;
   if(screen==VIEW&&slideshow&&view_state){long long left=next_slide-now_ms();if(left<0)left=0;if(timeout<0||left<timeout)timeout=(int)left;}
   if(screen==VIEW&&info&&caption_until){long long left=caption_until-now_ms();if(left<0)left=0;if(timeout<0||left<timeout)timeout=(int)left;}

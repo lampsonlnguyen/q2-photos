@@ -50,6 +50,7 @@ static int native_entry(const char *uri,const char *ctx){
  else if(!strcmp(uri,"recent"))native_mode=3;
  else if(!strcmp(uri,"slideshow"))native_mode=4;
  else if(!strcmp(uri,"gifs"))native_mode=6;
+ else if(!strcmp(uri,"albums"))native_mode=7;
  else if(!strcmp(uri,"album")&&ctx&&strlen(ctx)==16){
   for(int i=0;i<16;i++)if(native_hex(ctx[i])<0)return -1;
   memcpy(native_album,ctx,17);native_mode=5;
@@ -58,6 +59,7 @@ static int native_entry(const char *uri,const char *ctx){
 }
 static void native_open_collection(void){
  if(!native_mode)return;
+ if(native_mode==7){enter_albums(0);return;}
  if(native_mode==5){
   for(int i=0;i<album_count;i++){
    char id[17];snprintf(id,sizeof id,"%016llx",(unsigned long long)album_id(i));
@@ -105,7 +107,7 @@ static void native_handle(NativeReply *r,char **a,int n){
  if(!strcmp(op,"menu")){
   if(!native_cap("screen")){native_row(r,"info","","Update Q2 Pod","Screen support is required","");return;}
   native_row(r,"screen","all","All Photos","","");
-  native_row(r,"list","albums","Albums","","");
+  native_row(r,"screen","albums","Albums","","");
   native_row(r,"screen","gifs","GIFs","","");
   native_row(r,"screen","favorites","Favorites","","");
   native_row(r,"screen","recent","Recently Viewed","","");

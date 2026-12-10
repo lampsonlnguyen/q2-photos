@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as d:
             if sock.exists():break
             time.sleep(.02)
         h,rows=request("menu");assert h[1]=="ok" and [r[1] for r in rows]==["all","albums","gifs","favorites","recent","slideshow","settings"],rows
-        assert rows[0][0]=="screen" and rows[-1][0]=="list"
+        assert rows[0][0]=="screen" and rows[1][0]=="screen" and rows[-1][0]=="list"
         for _ in range(100):
             h,rows=request("albums")
             if h[2]!="refresh":break

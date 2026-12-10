@@ -51,6 +51,11 @@ int main(int argc,char **argv){
   screen=VIEW;info=1;render();snprintf(name,sizeof name,"%s-%s-viewer",names[theme_id],day?"light":"dark");write_frame(argv[1],name);
   back();
  }
+ /* Actual album shelf with deterministic 1–4 photo mosaics. */
+ for(int k=0;k<6;k++)for(int j=0;j<k%4+1;j++){char p[80];snprintf(p,sizeof p,"/Albums/Trip %d/%d.jpg",k,j);assert(append(p,&st));}
+ qsort(photos,count,sizeof *photos,compare);make_albums();enter_albums(3);
+ for(int i=first;i<hi&&i<first+SLOTS;i++)for(int k=0;k<collage_parts(i);k++){for(int j=0;j<TW*TH*3;j+=3){shot[j]=40+i*20;shot[j+1]=70+k*45;shot[j+2]=180-k*25;}collage_put(i-first,k,collage_parts(i),shot);}
+ render();write_frame(argv[1],"albums-coverflow");move_selection(1);flow_tick(flow_start+FLOW_MS/2);render();write_frame(argv[1],"albums-motion");free(albums);
  free(order);for(int i=0;i<count;i++)free(photos[i].path);free(photos);
- puts("48 real C renderer framebuffer captures created.");return 0;
+ puts("50 real C renderer framebuffer captures created.");return 0;
 }

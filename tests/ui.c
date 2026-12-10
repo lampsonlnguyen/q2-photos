@@ -24,7 +24,7 @@ int main(void){
  screen=OPTIONS;option_choice=4;choose();assert(rotation==1);
  static uint32_t buffer[W*H];fbmem=buffer;stride=H;view_state=1;render();
  move_selection(1);assert(!zoom&&!zoomshot&&!rotation);
- back();back();menu_choice=1;choose();assert(screen==ALBUMS);choose();assert(hi==2);
+ back();back();menu_choice=1;choose();assert(screen==ALBUMS&&hi==2);choose();assert(hi==2);
  back();back();menu_choice=0;choose();assert(screen==GRID);
  assert(PH_TILE_W==93&&PH_TILE_H==80&&PH_THUMB_W==85&&PH_THUMB_H==72);
  assert(corner_inset(0)==80&&corner_inset(80)==0&&corner_inset(320)==80);
@@ -75,6 +75,17 @@ int main(void){
  assert(is_gif(at(0)->path)&&is_gif(at(1)->path));render();
  open_view();assert(screen==VIEW&&options_count()==7);
  back();back();assert(stopping);stopping=0;native_mode=0;
+ /* Build a shelf with 1, 2, 3, 4+ photos and check real collage pixels. */
+ for(int k=0;k<4;k++)for(int j=0;j<k+1;j++){char path[80];snprintf(path,sizeof path,"/shelf/%d/%d.jpg",k,j);assert(append(path,&st));}
+ qsort(photos,count,sizeof *photos,compare);make_albums();
+ assert(native_entry("albums","")==1);native_open_collection();assert(screen==ALBUMS&&hi==album_count);
+ int four=-1;for(int i=0;i<album_count;i++)if(collage_parts(i)==4){four=i;}
+ assert(four>=0);move_selection(four-selected);flow_snap();int slot=selected-first;
+ for(int k=0;k<4;k++){memset(shot,40+k*50,TW*TH*3);collage_put(slot,k,4,shot);}
+ assert(collage_done[slot]==15&&thumbs[slot][3*(5*TW+5)]==40&&thumbs[slot][3*(5*TW+TW-5)]==90);
+ assert(thumbs[slot][3*((TH-5)*TW+5)]==140&&thumbs[slot][3*((TH-5)*TW+TW-5)]==190);
+ render();int before=selected;choose();assert(screen==GRID&&hi>=4);back();assert(screen==ALBUMS&&selected==before);
+ back();assert(stopping);stopping=0;native_mode=0;
  free(order);free(albums);for(int i=0;i<count;i++)free(photos[i].path);free(photos);
  unlink(state);rmdir(dir);
  puts("Gallery navigation, favorites persistence, recent history, sorting, zoom and rotation passed.");
