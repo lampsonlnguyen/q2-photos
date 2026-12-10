@@ -1,0 +1,3 @@
+# Q2 Photos v0.1.0 Beta 11
+
+Same gallery as Beta 10, now with two independently compiled card packages. **For testing on Q2 Pod 2.0.0, download qphotos-testing.zip** and extract at the SD root. It installs `.qphotos/q2-qphotos` and uses the normal `qphotos` card ID, including matching sockets, launcher, decoder and state paths. Open Library > Apps > Photos. The official `q2-photos.zip` remains `.photos/q2-photos` for first-party firmware integration. Existing built-in Photos is untouched. Both ZIPs include HEIC and WebP helpers; GIF and collage features remain. Automated package and MIPS tests gate release. Physical device validation pending. No firmware changes.

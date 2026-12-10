@@ -1,7 +1,7 @@
 /* Native Q2SPOT/1 pages, following DiamondBond/q2-mixtape src/app.c.
  * Included after the gallery's shared scan/state helpers. No framebuffer,
  * font, or wheel emulation is used for these pages. */
-#define BROWSE_SOCKET "/tmp/q2-photos.browse.sock"
+#define BROWSE_SOCKET "/tmp/" PHOTO_APP ".browse.sock"
 #define NATIVE_REQ 8192
 #define NATIVE_REPLY 65536
 typedef struct {char body[NATIVE_REPLY];size_t used;int rows;const char *status,*msg;char cursor[32];} NativeReply;

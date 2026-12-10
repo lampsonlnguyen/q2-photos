@@ -43,3 +43,6 @@ In Albums or photo Cover Flow, raw wheel travel follows a spring-damped fraction
 
 ### Lightweight browsing (Beta 10)
 Continue Viewing appears once a photo has successfully loaded; it opens the last available recent image in its original album. Completed album collages share the existing 512-slot thumbnail cache and are invalidated by source metadata changes. No extra full-size image buffers or disk cache are introduced. The scanner skips known non-image regular files before stat, and the native menu service drops its legacy album index when leaving that request. The release pipeline enforces a 300,000-byte main binary ceiling. Device RSS and decoder peaks still need physical measurement.
+
+### Testing on firmware that reserves `.photos` (including Q2 Pod 2.0.0)
+Download `qphotos-testing.zip` from releases and extract it to the microSD root. It installs `.qphotos/q2-qphotos`, with its own launcher, input/browse socket, helper paths, cache and library state. Open Library → Apps → Photos. The normal `q2-photos.zip` remains the official `.photos/q2-photos` package for replacement firmware. Install only the appropriate package; never delete the firmware's `.photos` directory. The source and codec helpers are identical between the packages. `make standalone` produces the test ZIP.

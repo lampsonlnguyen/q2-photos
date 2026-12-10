@@ -5,12 +5,20 @@ CARD = dist/.photos
 Q2_FLAGS = --target=mipsel-linux-gnu --sysroot=$(SYSROOT) -nostdinc -isystem $(shell $(Q2_CC) -print-resource-dir)/include -isystem $(SYSROOT)/usr/include/mipsel-linux-gnu -isystem $(SYSROOT)/usr/include -march=mips32r2 -mabi=32 -mfp64 -mnan=2008 -mabs=2008 -Oz -std=gnu11 -Wall -Wextra
 Q2_LINK = -m elf32ltsmip -e __start --dynamic-linker /lib/ld-linux-mipsn8.so.1 --image-base=0x400000 -z noexecstack --hash-style=sysv --build-id=none -s
 LIBS = $(SYSROOT)/lib/libc.so.6 $(SYSROOT)/lib/libgcc_s.so.1 $(SYSROOT)/lib/ld-linux-mipsn8.so.1
-all: dist/q2-photos.zip
+all: dist/q2-photos.zip dist/qphotos-testing.zip
 build/font-generated.h: tools/font.py
 	python3 tools/font.py
 build/q2-faces.h: tools/q2_faces.py
 	python3 tools/q2_faces.py
 build/photos.o: build/font-generated.h build/q2-faces.h src/metadata.h src/qoi.h src/look.h src/chrome.h src/present.h src/flow-thumb.h src/gif-timing.h src/native-pages.h
+build/photos-standalone.o: src/photos.c build/font-generated.h build/q2-faces.h src/metadata.h src/qoi.h src/look.h src/chrome.h src/present.h src/flow-thumb.h src/gif-timing.h src/native-pages.h
+	mkdir -p build
+	$(Q2_CC) $(Q2_FLAGS) -DQPHOTOS_STANDALONE -Ibuild -c $< -o $@
+build/q2-qphotos: build/photos-standalone.o build/crt-q2.o
+	$(Q2_LD) $(Q2_LINK) -o $@ $^ $(LIBS)
+dist/qphotos-testing.zip: dist/q2-photos.zip build/q2-qphotos tools/package-standalone.py
+	python3 tools/package-standalone.py
+standalone: dist/qphotos-testing.zip
 build/%.o: src/%.c
 	mkdir -p build
 	$(Q2_CC) $(Q2_FLAGS) -Ibuild -c $< -o $@
@@ -75,4 +83,4 @@ check: build/photos-host build/ui-test build/webp-decode-host build/present-test
 	python3 tests/qoi.py
 clean:
 	rm -rf build dist
-.PHONY: all check clean heif-q2
+.PHONY: all check clean heif-q2 standalone
