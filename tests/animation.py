@@ -1,4 +1,5 @@
 import os,pathlib,subprocess,tempfile
+from PIL import Image
 app=pathlib.Path("build/photos-host").resolve()
 helper=pathlib.Path("build/webp-decode-host").resolve()
 env=dict(os.environ,QPHOTOS_WEBP_HELPER=str(helper))
@@ -20,3 +21,30 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([app,"--preview",webp,out],check=True,timeout=25,env=env)
     assert out.read_bytes()[pos]>200
 print("GIF and WebP animation: two distinct composited frames and first-frame preview passed.")
+
+with tempfile.TemporaryDirectory() as tmp:
+    d=pathlib.Path(tmp)
+    delays=[20,70,230,280]
+    images=[Image.new("RGB",(64,32),c) for c in ("red","blue","green","yellow")]
+    gif=d/"variable.gif"
+    images[0].save(gif,save_all=True,append_images=images[1:],duration=delays,loop=0)
+    cmd=["img2webp","-lossless"]
+    for i,(im,ms) in enumerate(zip(images,delays)):
+        p=d/f"{i}.png";im.save(p);cmd+=["-d",str(ms),str(p)]
+    webp=d/"variable.webp"
+    subprocess.run(cmd+["-o",str(webp)],check=True)
+    for p in (gif,webp):
+        def timing(mode):
+            out=subprocess.check_output([app,"--animation-timing",p,mode],env=env,text=True,timeout=18)
+            return [tuple(map(int,line.split())) for line in out.splitlines()]
+        original=timing("original")
+        assert [x[0] for x in original]==delays,(p,original)
+        assert original[-1][1]-original[0][1]<1100,original
+        saver=timing("saver")
+        assert len(saver)==6 and all(x[0]==100 for x in saver),(p,saver)
+    # Fast frame delays survive, including 10ms (100 fps source).
+    quick=d/"quick.gif"
+    images[0].save(quick,save_all=True,append_images=images[1:],duration=[10,20,30,40],loop=0)
+    out=subprocess.check_output([app,"--animation-timing",quick,"original"],env=env,text=True,timeout=18)
+    assert [int(x.split()[0]) for x in out.splitlines()]==[10,20,30,40],out
+print("Original variable GIF/WebP timing, 100fps GIF source delay, and 10Hz battery mode passed.")

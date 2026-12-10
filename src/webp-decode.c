@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * WebP still and animated decoder. C-only and separate from the gallery.
  * Animation uses libwebp's composited RGBA frames, including disposal/blend.
- * Output is RGB24 at fixed 10 Hz; only one resized frame is retained. */
+ * Output is RGB24 at 10 Hz or a little-endian duration followed by RGB24.
+ * Only one resized frame is retained. */
 #include <webp/decode.h>
 #include <webp/demux.h>
 #include <stdint.h>
@@ -27,7 +28,7 @@ static int scale(const uint8_t *rgba,unsigned sw,unsigned sh,uint8_t *dst,int w,
 }
 int main(int argc,char **argv){
  if(argc!=5)return 2;
- int w=atoi(argv[3]),h=atoi(argv[4]),stream=!strcmp(argv[2],"--stream"),rc=1;
+ int w=atoi(argv[3]),h=atoi(argv[4]),timed=!strcmp(argv[2],"--timed"),stream=timed||!strcmp(argv[2],"--stream"),rc=1;
  if(w<1||w>1024||h<1||h>1024)return 2;
  FILE *in=fopen(argv[1],"rb"),*out=NULL;uint8_t *bytes=NULL,*pixels=NULL;
  WebPAnimDecoder *dec=NULL;
@@ -47,14 +48,22 @@ int main(int argc,char **argv){
  (uint64_t)info.canvas_width*info.canvas_height>4000000)goto end;
  out=stream?stdout:fopen(argv[2],"wb");if(!out)goto end;
  unsigned orientation=metadata(argv[1]).orientation;
- int prev=0,total=0;
+ int prev=0,total=0;int64_t timeline=0,next_sample=0;
  while(WebPAnimDecoderHasMoreFrames(dec)){
   uint8_t *rgba=NULL;int timestamp=0;
   if(!WebPAnimDecoderGetNext(dec,&rgba,&timestamp)||!rgba||
      !scale(rgba,info.canvas_width,info.canvas_height,pixels,w,h,orientation))goto end;
-  int duration=timestamp-prev;prev=timestamp;
-  int frames=stream?(duration<100?1:duration>10000?100:(duration+50)/100):1;
+  int64_t delta=(int64_t)timestamp-prev;prev=timestamp;
+  unsigned duration=delta>0&&delta<=0xffffff?(unsigned)delta:100;
+  int frames=1;
+  if(stream&&!timed){
+   /* Sample the original timeline every 100ms instead of rounding each
+    * frame up (which would turn a fast GIF/WebP into slow motion). */
+   timeline+=duration;frames=0;
+   while(next_sample<timeline&&frames<6000){frames++;next_sample+=100;}
+  }
   for(int n=0;n<frames;n++){
+   if(timed){unsigned char b[4]={duration,duration>>8,duration>>16,duration>>24};if(fwrite(b,1,4,out)!=4)goto end;}
    if(fwrite(pixels,3,(size_t)w*h,out)!=(size_t)w*h||fflush(out))goto end;
    if(++total>=6000){rc=0;goto end;}
   }

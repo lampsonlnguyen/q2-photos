@@ -19,7 +19,7 @@ int main(void){
  assert(!strcmp(at(0)->path,"/photos/a.jpg"));
  back();menu_choice=3;choose();assert(hi==1);
  back();menu_choice=5;choose();assert(screen==SETTINGS);choose();assert(saved.sort==1);
- setting_choice=4;choose();menu_choice=0;choose();assert(at(0)->mtime==200);
+ setting_choice=4;choose();assert(saved.animation_speed==1);setting_choice=5;choose();menu_choice=0;choose();assert(at(0)->mtime==200);
  open_view();screen=OPTIONS;option_choice=3;choose();assert(zoom&&zoomshot);
  screen=OPTIONS;option_choice=4;choose();assert(rotation==1);
  static uint32_t buffer[W*H];fbmem=buffer;stride=H;view_state=1;render();
@@ -32,7 +32,7 @@ int main(void){
  Look l=read_look(state,NULL,NULL,12);assert(l.theme==MODERN&&l.light&&l.rounded&&l.pick==0x2a6ad8&&l.wheel_step==224);
  selected=1;memset(tile_state,1,sizeof tile_state);switch_layout();assert(saved.layout==1);
  render();move_selection(1);assert(flow_active);flow_tick(flow_start+FLOW_MS);assert(!flow_active&&flow_pos==flow_target());render();input("t d 187 150");input("t u 187 150");assert(screen==VIEW);
- back();assert(screen==GRID&&saved.layout==1);back();assert(state_save());saved.layout=0;saved.nfav=0;saved.nrecent=0;state_load();assert(saved.nfav==1&&saved.nrecent==1&&saved.layout==1);
+ back();assert(screen==GRID&&saved.layout==1);back();assert(state_save());saved.layout=0;saved.animation_speed=0;saved.nfav=0;saved.nrecent=0;state_load();assert(saved.nfav==1&&saved.nrecent==1&&saved.layout==1&&saved.animation_speed==1);
  /* A gallery spanning more than a single viewport retains the overlapping row. */
  saved.layout=0;screen=MENU;menu_choice=0;
  for(int i=0;i<21;i++){char p[80];snprintf(p,sizeof p,"/photos/test-%02d.jpg",i);assert(append(p,&st));}
@@ -44,7 +44,9 @@ int main(void){
  input("t d 46 45");input("t u 46 45");assert(screen==VIEW);back();assert(screen==GRID);
  /* Legacy library state files load without losing favorites or recent history. */
  FILE *legacy=fopen(state,"wb");assert(legacy);assert(fwrite(&saved,1,offsetof(State,layout),legacy)==offsetof(State,layout));fclose(legacy);
- saved.layout=1;saved.nfav=0;state_load();assert(saved.layout==0&&saved.nfav==1);
+ saved.layout=1;saved.nfav=0;state_load();assert(saved.layout==0&&saved.nfav==1&&saved.animation_speed==0);
+ saved.layout=1;legacy=fopen(state,"wb");assert(legacy);assert(fwrite(&saved,1,offsetof(State,animation_speed),legacy)==offsetof(State,animation_speed));fclose(legacy);
+ saved.layout=0;saved.animation_speed=1;state_load();assert(saved.layout==1&&saved.animation_speed==0&&saved.nfav==1);
  free(order);free(albums);for(int i=0;i<count;i++)free(photos[i].path);free(photos);
  unlink(state);rmdir(dir);
  puts("Gallery navigation, favorites persistence, recent history, sorting, zoom and rotation passed.");

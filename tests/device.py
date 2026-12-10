@@ -56,6 +56,13 @@ with tempfile.TemporaryDirectory() as d:
     data=stream.read_bytes();frame=375*320*3;at=(160*375+187)*3
     assert len(data)==6*frame,len(data)
     red(tuple(data[at:at+3]));blue(tuple(data[3*frame+at:3*frame+at+3]))
+    with stream.open("wb") as f:
+        run(*qemu,q2/"webp-decode",anim,"--timed",375,320,stdout=f)
+    data=stream.read_bytes()
+    assert len(data)==2*(frame+4),len(data)
+    assert int.from_bytes(data[:4],"little")==300
+    assert int.from_bytes(data[frame+4:frame+8],"little")==300
+    red(tuple(data[4+at:7+at]));blue(tuple(data[frame+8+at:frame+11+at]))
     # Exercise the exact still-image filter and arguments with stock FFmpeg 4.2.
     ffmpeg=firmware/"usr/bin/ffmpeg"
     stock=["qemu-mipsel","-cpu","P5600","-L",str(firmware),str(ffmpeg)]
@@ -74,4 +81,9 @@ with tempfile.TemporaryDirectory() as d:
     frames=stream.read_bytes()
     assert len(frames)>=2*frame and len(frames)%frame==0
     red(tuple(frames[at:at+3]));blue(tuple(frames[-frame+at:-frame+at+3]))
+    # Original mode must emit exactly one raw frame per source image, not CFR duplicates.
+    run(*stock,"-nostdin","-v","error","-y","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-ignore_loop","1","-min_delay","1","-default_delay","10","-i",gif,"-an","-sn","-dn","-vsync","0","-vf","scale=375:320:force_original_aspect_ratio=decrease,pad=375:320:(ow-iw)/2:(oh-ih)/2:black,setsar=1","-f","rawvideo","-pix_fmt","rgb24","-threads","1",stream)
+    frames=stream.read_bytes()
+    assert len(frames)==2*frame,len(frames)
+    red(tuple(frames[at:at+3]));blue(tuple(frames[frame+at:frame+at+3]))
 print("Actual MIPS gallery, primary multi-image HEIC, animated WebP and stock firmware FFmpeg passed.")

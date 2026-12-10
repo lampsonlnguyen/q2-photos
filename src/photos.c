@@ -27,6 +27,7 @@
 #include "metadata.h"
 #include "qoi.h"
 #include "look.h"
+#include "gif-timing.h"
 
 enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_BYTES=4*1024*1024 };
 #define SOCKET_PATH "/tmp/q2-qphotos.input.sock"
@@ -215,7 +216,7 @@ static void cache_write(uint64_t key,const uint8_t *pixels){
 /* Path identities are independent of modification time. Bounded favorites and
  * MRU are persisted atomically without touching the original images. */
 enum { MAX_FAV=1024, MAX_RECENT=128 };
-typedef struct {uint32_t magic,nfav,nrecent,sort,delay,shuffle;uint64_t fav[MAX_FAV],recent[MAX_RECENT];uint32_t layout;} State;
+typedef struct {uint32_t magic,nfav,nrecent,sort,delay,shuffle;uint64_t fav[MAX_FAV],recent[MAX_RECENT];uint32_t layout,reserved,animation_speed;} State;
 static State saved={.magic=0x51505331,.delay=5};
 static long long save_due;
 static int id_find(const uint64_t *ids,unsigned n,uint64_t id){for(unsigned i=0;i<n;i++)if(ids[i]==id)return (int)i;return -1;}
@@ -223,7 +224,8 @@ static void state_load(void){
  FILE *f=fopen(state_path,"rb");State *tmp=malloc(sizeof *tmp);
  size_t n=f&&tmp?fread(tmp,1,sizeof *tmp,f):0;
  if(n==offsetof(State,layout))tmp->layout=0;
- if(tmp&&(n==sizeof *tmp||n==offsetof(State,layout))&&tmp->layout<=1&&tmp->magic==saved.magic&&tmp->nfav<=MAX_FAV&&tmp->nrecent<=MAX_RECENT&&tmp->sort<4&&tmp->delay>=3&&tmp->delay<=60&&tmp->shuffle<=1)saved=*tmp;
+ if(n==offsetof(State,layout)||n==offsetof(State,animation_speed)){tmp->reserved=0;tmp->animation_speed=0;}
+ if(tmp&&(n==sizeof *tmp||n==offsetof(State,layout)||n==offsetof(State,animation_speed))&&tmp->layout<=1&&tmp->animation_speed<=1&&tmp->magic==saved.magic&&tmp->nfav<=MAX_FAV&&tmp->nrecent<=MAX_RECENT&&tmp->sort<4&&tmp->delay>=3&&tmp->delay<=60&&tmp->shuffle<=1)saved=*tmp;
  if(f)fclose(f);free(tmp);
 }
 static int state_save(void){
@@ -332,7 +334,7 @@ static uint8_t thumbs[SLOTS][TW*TH*3],shot[W*H*3];
 static uint8_t *zoomshot;static int zoom_ready,pan_x,pan_y,rotation;
 /* Decode at most one 375x320 frame ahead. The pipe provides backpressure;
  * no decoded-animation file, unbounded frame queue, or resident codec. */
-static struct {pid_t pid;int fd,frames,changed;size_t used;long long due,last;uint8_t *pixels;} anim={.fd=-1};
+static struct {pid_t pid;int fd,frames,changed,timed_webp,eof;size_t used,header_used;unsigned delay;unsigned char header[4];long long due,last;uint8_t *pixels;FILE *gif;} anim={.fd=-1};
 static int anim_disabled,anim_finished,anim_retries;
 static int is_animated(const char *path){
  if(eq(ext(path),"gif"))return 1;
@@ -343,14 +345,22 @@ static int is_animated(const char *path){
 }
 static void animation_stop(void){
  if(anim.fd>=0)close(anim.fd);
+ if(anim.gif)fclose(anim.gif);
  if(anim.pid>0){kill(anim.pid,SIGKILL);while(waitpid(anim.pid,NULL,0)<0&&errno==EINTR){}}
  free(anim.pixels);memset(&anim,0,sizeof anim);anim.fd=-1;
 }
 static int animation_start(const char *path){
- int p[2];if(pipe2(p,O_CLOEXEC))return 0;
- uint8_t *pixels=malloc(sizeof shot);if(!pixels){close(p[0]);close(p[1]);return 0;}
+ int webp=eq(ext(path),"webp"),original=!saved.animation_speed;
+ FILE *timing=NULL;
+ if(original&&!webp){
+  timing=fopen(path,"rb");
+  if(!timing||!gif_header(timing)){if(timing)fclose(timing);return 0;}
+  if(fcntl(fileno(timing),F_SETFD,FD_CLOEXEC)<0){fclose(timing);return 0;}
+ }
+ int p[2];if(pipe2(p,O_CLOEXEC)){if(timing)fclose(timing);return 0;}
+ uint8_t *pixels=malloc(sizeof shot);if(!pixels){close(p[0]);close(p[1]);if(timing)fclose(timing);return 0;}
  pid_t child=fork();
- if(child<0){free(pixels);close(p[0]);close(p[1]);return 0;}
+ if(child<0){free(pixels);close(p[0]);close(p[1]);if(timing)fclose(timing);return 0;}
  if(child==0){
   (void)prctl(PR_SET_PDEATHSIG,SIGKILL);if(getppid()==1)_exit(1);
   close(p[0]);if(dup2(p[1],STDOUT_FILENO)<0)_exit(1);close(p[1]);
@@ -358,34 +368,68 @@ static int animation_start(const char *path){
 #ifndef HOST
   struct rlimit lim={96*1024*1024,96*1024*1024};(void)setrlimit(RLIMIT_AS,&lim);
 #endif
-  if(eq(ext(path),"webp"))execl(webp_helper(),webp_helper(),path,"--stream","375","320",(char*)NULL);
+  if(webp)execl(webp_helper(),webp_helper(),path,original?"--timed":"--stream","375","320",(char*)NULL);
 #ifdef HOST
   const char *ff=getenv("QPHOTOS_FFMPEG");if(!ff)ff="/usr/bin/ffmpeg";
 #else
   const char *ff="/usr/bin/ffmpeg";
 #endif
-  execl(ff,ff,"-nostdin","-v","error","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-ignore_loop","1","-i",path,"-an","-sn","-dn","-vf","fps=10,scale=375:320:force_original_aspect_ratio=decrease,pad=375:320:(ow-iw)/2:(oh-ih)/2:black,setsar=1","-f","rawvideo","-pix_fmt","rgb24","-threads","1","pipe:1",(char*)NULL);
+  execl(ff,ff,"-nostdin","-v","error","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-ignore_loop","1","-min_delay","1","-default_delay","10","-i",path,"-an","-sn","-dn","-vsync","0","-vf",original?"scale=375:320:force_original_aspect_ratio=decrease,pad=375:320:(ow-iw)/2:(oh-ih)/2:black,setsar=1":"fps=10,scale=375:320:force_original_aspect_ratio=decrease,pad=375:320:(ow-iw)/2:(oh-ih)/2:black,setsar=1","-f","rawvideo","-pix_fmt","rgb24","-threads","1","pipe:1",(char*)NULL);
   _exit(127);
  }
- close(p[1]);if(fcntl(p[0],F_SETFL,O_NONBLOCK)<0){close(p[0]);kill(child,SIGKILL);while(waitpid(child,NULL,0)<0&&errno==EINTR){}free(pixels);return 0;}
- anim.pid=child;anim.fd=p[0];anim.pixels=pixels;anim.used=0;anim.frames=0;anim.last=anim.due=now_ms();return 1;
+ close(p[1]);if(fcntl(p[0],F_SETFL,O_NONBLOCK)<0){close(p[0]);kill(child,SIGKILL);while(waitpid(child,NULL,0)<0&&errno==EINTR){}free(pixels);if(timing)fclose(timing);return 0;}
+ anim.pid=child;anim.fd=p[0];anim.pixels=pixels;anim.gif=timing;anim.timed_webp=webp&&original;anim.used=0;anim.frames=0;anim.last=anim.due=now_ms();return 1;
 }
-/* 1 = new frame; 0 = pending; -1 = complete/failure, no more pixels. */
-static int animation_pump(void){
- if(anim.fd<0)return -1;
- long long now=now_ms();if(now<anim.due)return 0;
- if(now-anim.last>20000)return -1;
- while(anim.used<sizeof shot){
-  ssize_t n=read(anim.fd,anim.pixels+anim.used,sizeof shot-anim.used);
-  if(n>0){anim.used+=(size_t)n;anim.last=now_ms();continue;}
+/* Nonblocking prefetch of one frame while the preceding frame is held.
+ * 1 = complete buffer, 0 = wait for pipe, -1 = EOF/error. */
+static int anim_read(uint8_t *p,size_t size,size_t *used){
+ while(*used<size){
+  ssize_t n=read(anim.fd,p+*used,size-*used);
+  if(n>0){*used+=(size_t)n;anim.last=now_ms();continue;}
   if(n<0&&errno==EINTR)continue;
   if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK))return 0;
   return -1;
+ }return 1;
+}
+/* 1 = new displayed frame; 0 = pending/identical; -1 = complete/failure. */
+static int animation_pump(void){
+ if(anim.fd<0)return -1;
+ long long now=now_ms();
+ if(!anim.eof){
+  int r=1;
+  if(anim.timed_webp)r=anim_read(anim.header,4,&anim.header_used);
+  if(r==1)r=anim_read(anim.pixels,sizeof shot,&anim.used);
+  if(r<0)anim.eof=1;
+ }
+ now=now_ms();
+ if(now<anim.due)return 0;
+ if(anim.eof)return -1; /* hold the final frame for its entire delay */
+ if(anim.used<sizeof shot){
+  long long deadline=anim.last>anim.due?anim.last:anim.due;
+  return now-deadline>20000?-1:0;
+ }
+ unsigned delay=100;
+ if(anim.gif){if(gif_delay(anim.gif,&delay)!=1)return -1;}
+ else if(anim.timed_webp){
+  delay=(unsigned)anim.header[0]|(unsigned)anim.header[1]<<8|
+        (unsigned)anim.header[2]<<16|(unsigned)anim.header[3]<<24;
+  if(!delay||delay>0xffffff)return -1;
  }
  int diff=memcmp(shot,anim.pixels,sizeof shot)!=0;
  if(anim.frames&&diff)anim.changed=1;
  if(diff)memcpy(shot,anim.pixels,sizeof shot);
- anim.used=0;anim.frames++;anim.due=now_ms()+100;return diff||anim.frames==1;
+ anim.used=anim.header_used=0;anim.frames++;anim.delay=delay;
+ /* Retain the source timeline when decoding keeps up. If already a full
+  * frame late, rebase rather than spin in a burst of overdue frames. */
+ long long next=anim.due+delay;
+ anim.due=anim.frames==1||next<=now?now+delay:next;
+ return diff||anim.frames==1;
+}
+static int animation_wait(long long now){
+ if(anim.fd<0)return 100;
+ if(anim.used<sizeof shot&&!anim.eof)return 200;
+ long long left=anim.due-now;
+ return left<=0?0:left>1000?1000:(int)left;
 }
 static signed char tile_state[SLOTS],view_state;
 /* Screens: main menu, album picker, grid, viewer. A grid is an index range
@@ -515,6 +559,18 @@ static const char *menu_items[]={"All Photos","Albums","Favorites","Recently Vie
 static const char *option_items[]={"Resume","Slideshow","Favorite","Zoom","Rotate","Photo Info","Pause Animation"};
 static const char *sort_names[]={"Name A-Z","Newest First","Largest First","Name Z-A"};
 static void draw_view_image(void){
+ /* Common full-screen path: no per-pixel division or second screen clear.
+  * Walk physical framebuffer rows in display order. */
+ if(!zoom&&!rotation){
+  for(int x=0;x<W;x++){
+   uint32_t *dst=fbmem+(size_t)x*stride;
+   const uint8_t *src=shot+3*((size_t)(H-1)*W+x);
+   for(int y=0;y<H;y++){
+    dst[y]=0xff000000u|((uint32_t)src[0]<<16)|((uint32_t)src[1]<<8)|src[2];
+    if(y+1<H)src-=3*W;
+   }
+  }return;
+ }
  const uint8_t *p=zoom&&zoom_ready==1?zoomshot:shot;
  int sw=zoom&&zoom_ready==1?W*2:W,sh=zoom&&zoom_ready==1?H*2:H;
  int rw=rotation%2?sh:sw,rh=rotation%2?sw:sh;
@@ -661,7 +717,7 @@ static int flow_hit(int x,int y){
  }return -1;
 }
 static void render(void){
- char text[160];rect(0,0,W,H,screen==VIEW?0:bg);
+ char text[160];if(screen!=VIEW||view_state!=1||zoom||rotation)rect(0,0,W,H,screen==VIEW?0:bg);
  if(scanning){status_header("Photos");snprintf(text,sizeof text,"SCANNING: %d PHOTOS",count);label(12,135,text,fg,2);label(12,170,"RETURN TO CANCEL",fg,1);return;}
  if(screen==OPTIONS||screen==SETTINGS||screen==DETAILS){
   status_header(screen==OPTIONS?"Photo Options":screen==SETTINGS?"Settings":"Photo Info");
@@ -689,7 +745,8 @@ static void render(void){
    snprintf(text,sizeof text,"Slideshow: %u sec",saved.delay);list_row(84,text,setting_choice==1);
    snprintf(text,sizeof text,"Shuffle: %s",saved.shuffle?"On":"Off");list_row(126,text,setting_choice==2);
    snprintf(text,sizeof text,"Gallery: %s",saved.layout?"Cover Flow":"Grid");list_row(168,text,setting_choice==3);
-   list_row(210,"Back",setting_choice==4);
+   snprintf(text,sizeof text,"Animation: %s",saved.animation_speed?"Battery Saver":"Original");list_row(210,text,setting_choice==4);
+   list_row(252,"Back",setting_choice==5);
   }
   return;
  }
@@ -778,6 +835,7 @@ static void choose(void){
   else if(setting_choice==1){const unsigned secs[]={3,5,10,15,30,60};unsigned i=0;while(i<5&&secs[i]!=saved.delay)i++;saved.delay=secs[(i+1)%6];}
   else if(setting_choice==2)saved.shuffle=!saved.shuffle;
   else if(setting_choice==3)saved.layout=!saved.layout;
+  else if(setting_choice==4)saved.animation_speed=!saved.animation_speed;
   else {screen=MENU;return;}
   (void)state_save();
  }
@@ -786,7 +844,7 @@ static void move_selection(int delta){
  if(!delta)return;
  if(screen==MENU){menu_choice=wrap(menu_choice+delta,7);if(menu_choice<menu_top)menu_top=menu_choice;if(menu_choice>=menu_top+6)menu_top=menu_choice-5;return;}
  if(screen==OPTIONS){option_choice=wrap(option_choice+delta,7);if(option_choice<option_top)option_top=option_choice;if(option_choice>=option_top+6)option_top=option_choice-5;return;}
- if(screen==SETTINGS){setting_choice=wrap(setting_choice+delta,5);return;}
+ if(screen==SETTINGS){setting_choice=wrap(setting_choice+delta,6);return;}
  if(screen==DETAILS)return;
  if(screen==ALBUMS){
   album_choice=wrap(album_choice+delta,album_count);
@@ -837,7 +895,7 @@ static void input(const char *m){
  else if(kind=='u'&&touch_x>=0){
   int dx=x-touch_x,dy=y-touch_y;
   if(scanning){touch_x=-1;return;}
-  if(screen==OPTIONS||screen==SETTINGS){if(abs(dx)<20&&abs(dy)<20&&y>=42&&y<294){int i=(y-42)/42;if(screen==OPTIONS&&i<6&&option_top+i<7){option_choice=option_top+i;choose();}else if(screen==SETTINGS&&i<5){setting_choice=i;choose();}}}
+  if(screen==OPTIONS||screen==SETTINGS){if(abs(dx)<20&&abs(dy)<20&&y>=42&&y<294){int i=(y-42)/42;if(screen==OPTIONS&&i<6&&option_top+i<7){option_choice=option_top+i;choose();}else if(screen==SETTINGS&&i<6){setting_choice=i;choose();}}}
   else if(screen==DETAILS)back();
   else if(screen==MENU||screen==ALBUMS){
    if(abs(dy)>45)move_selection(dy<0?3:-3);
@@ -927,6 +985,19 @@ int main(int argc,char **argv){
  signal(SIGINT,stop_signal);signal(SIGTERM,stop_signal);
 #ifdef HOST
  if(argc==3&&!strcmp(argv[1],"--metadata")){Metadata md=metadata(argv[2]);printf("%u %u %u\n%s\n%s\n",md.w,md.h,md.orientation,md.camera,md.date);return 0;}
+ if(argc==4&&!strcmp(argv[1],"--animation-timing")){
+  saved.animation_speed=!strcmp(argv[3],"saver");
+  if(!animation_start(argv[2]))return 1;
+  long long start=now_ms(),deadline=start+15000;int seen=0;
+  while(now_ms()<deadline&&seen<1000){
+   int r=animation_pump();
+   if(anim.frames!=seen){seen=anim.frames;printf("%u %lld\n",anim.delay,now_ms()-start);}
+   if(r<0){animation_stop();return seen?0:1;}
+   struct pollfd p={anim.used<sizeof shot&&!anim.eof?anim.fd:-1,POLLIN,0};
+   poll(&p,1,animation_wait(now_ms()));
+  }
+  animation_stop();return 1;
+ }
  if(argc==4&&!strcmp(argv[1],"--animation-check")){
   if(!animation_start(argv[2]))return 1;
   FILE *f=fopen(argv[3],"wb");if(!f){animation_stop();return 1;}
@@ -975,9 +1046,13 @@ int main(int argc,char **argv){
   int pending=job.pid>0||scanning||anim.fd>=0;
   if(screen==GRID&&!pending)for(int i=0;i<SLOTS&&first+i<hi;i++)if(!tile_state[i])pending=1;
   if(screen==VIEW&&(!view_state||(zoom&&zoomshot&&!zoom_ready&&view_state==1)))pending=1;
-  struct pollfd p={input_fd,POLLIN,0};
-  int r=poll(&p,1,scanning?1:screen==GRID&&saved.layout&&flow_active?33:anim.fd>=0?20:pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000);
-  if(r>0&&(p.revents&POLLIN)){
+  struct pollfd p[2]={{input_fd,POLLIN,0},{-1,POLLIN,0}};
+  int timeout=scanning?1:screen==GRID&&saved.layout&&flow_active?33:anim.fd>=0?animation_wait(now_ms()):pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000;
+  if(anim.fd>=0&&anim.used<sizeof shot&&!anim.eof)p[1].fd=anim.fd;
+  if(screen==VIEW&&slideshow&&view_state){long long left=next_slide-now_ms();if(left<0)left=0;if(timeout<0||left<timeout)timeout=(int)left;}
+  if(save_due&&(timeout<0||timeout>200))timeout=200;
+  int r=poll(p,2,timeout);
+  if(r>0&&(p[0].revents&POLLIN)){
    char msg[80];ssize_t n=recv(input_fd,msg,sizeof msg-1,0);if(n>0){msg[n]=0;input(msg);dirty=1;}
   }else if(r<0&&errno!=EINTR)break;
  }
