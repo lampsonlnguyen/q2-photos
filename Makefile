@@ -1,7 +1,7 @@
 Q2_CC ?= clang
 Q2_LD ?= ld.lld
 SYSROOT ?= $(HOME)/.cache/q2/sysroot
-CARD = dist/.qphotos
+CARD = dist/.photos
 Q2_FLAGS = --target=mipsel-linux-gnu --sysroot=$(SYSROOT) -nostdinc -isystem $(shell $(Q2_CC) -print-resource-dir)/include -isystem $(SYSROOT)/usr/include/mipsel-linux-gnu -isystem $(SYSROOT)/usr/include -march=mips32r2 -mabi=32 -mfp64 -mnan=2008 -mabs=2008 -Oz -std=gnu11 -Wall -Wextra
 Q2_LINK = -m elf32ltsmip -e __start --dynamic-linker /lib/ld-linux-mipsn8.so.1 --image-base=0x400000 -z noexecstack --hash-style=sysv --build-id=none -s
 LIBS = $(SYSROOT)/lib/libc.so.6 $(SYSROOT)/lib/libgcc_s.so.1 $(SYSROOT)/lib/ld-linux-mipsn8.so.1
@@ -14,7 +14,7 @@ build/photos.o: build/font-generated.h build/q2-faces.h src/metadata.h src/qoi.h
 build/%.o: src/%.c
 	mkdir -p build
 	$(Q2_CC) $(Q2_FLAGS) -Ibuild -c $< -o $@
-$(CARD)/q2-qphotos: build/photos.o build/crt-q2.o
+$(CARD)/q2-photos: build/photos.o build/crt-q2.o
 	mkdir -p $(CARD)
 	$(Q2_LD) $(Q2_LINK) -o $@ $^ $(LIBS)
 $(CARD)/run: run
@@ -39,8 +39,8 @@ $(CARD)/webp-decode: src/webp-decode.c tools/build-webp-q2.sh src/crt-q2.c src/m
 	SYSROOT="$(SYSROOT)" bash tools/build-webp-q2.sh
 $(CARD)/heif-first: src/heif-first.c src/crt-heic.c src/heic-compat.c tools/build-heic-q2.sh
 	Q2_SYSROOT="$(SYSROOT)" bash tools/build-heic-q2.sh
-dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app $(CARD)/run $(CARD)/art.stamp $(CARD)/LICENSE $(CARD)/FONT-LICENSE $(CARD)/webp-decode $(CARD)/heif-first
-	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app .qphotos/run .qphotos/icon.png .qphotos/icon-40.png .qphotos/pane.png .qphotos/LICENSE .qphotos/FONT-LICENSE .qphotos/GUST-FONT-LICENSE.txt .qphotos/LIBERATION-LICENSE.txt .qphotos/webp-decode .qphotos/LICENSE-webp .qphotos/PATENTS-webp .qphotos/heif-first .qphotos/LICENSE-libheif .qphotos/LICENSE-libde265
+dist/q2-photos.zip: $(CARD)/q2-photos $(CARD)/q2app $(CARD)/run $(CARD)/art.stamp $(CARD)/LICENSE $(CARD)/FONT-LICENSE $(CARD)/webp-decode $(CARD)/heif-first
+	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .photos/q2-photos .photos/q2app .photos/run .photos/icon.png .photos/icon-40.png .photos/pane.png .photos/LICENSE .photos/FONT-LICENSE .photos/GUST-FONT-LICENSE.txt .photos/LIBERATION-LICENSE.txt .photos/webp-decode .photos/LICENSE-webp .photos/PATENTS-webp .photos/heif-first .photos/LICENSE-libheif .photos/LICENSE-libde265
 build/photos-host: src/photos.c src/qoi.h src/metadata.h src/look.h src/chrome.h src/present.h src/gif-timing.h src/native-pages.h build/font-generated.h build/q2-faces.h
 	mkdir -p build
 	$(CC) -Ibuild -DHOST -O2 -std=gnu11 -Wall -Wextra -o $@ $<

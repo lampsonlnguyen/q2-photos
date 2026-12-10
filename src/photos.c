@@ -32,9 +32,9 @@
 enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_BYTES=4*1024*1024 };
 #include "chrome.h"
 #include "present.h"
-#define SOCKET_PATH "/tmp/q2-qphotos.input.sock"
-#define HEIF_HELPER "/mnt/mmc/.qphotos/heif-first"
-#define WEBP_HELPER "/mnt/mmc/.qphotos/webp-decode"
+#define SOCKET_PATH "/tmp/q2-photos.input.sock"
+#define HEIF_HELPER "/mnt/mmc/.photos/heif-first"
+#define WEBP_HELPER "/mnt/mmc/.photos/webp-decode"
 static const char *webp_helper(void){
 #ifdef HOST
  const char *p=getenv("QPHOTOS_WEBP_HELPER");if(p)return p;
@@ -181,7 +181,7 @@ end:
  * A partial write cannot publish a valid record; pixel CRC is checked. */
 enum { CACHE_SLOTS=512, CACHE_PIXELS=TW*TH*3, CACHE_HEADER=32 };
 static FILE *cache;
-static const char *state_path="/mnt/mmc/.qphotos/library-v1.bin";
+static const char *state_path="/mnt/mmc/.photos/library-v1.bin";
 static uint64_t hash_bytes(uint64_t h,const void *p,size_t n){
  const unsigned char *b=p;while(n--){h^=*b++;h*=UINT64_C(1099511628211);}return h;
 }
@@ -1173,7 +1173,7 @@ int main(int argc,char **argv){
  fbmem=presenter_begin(&display,&stride);
  rect(0,0,W,H,bg);status_header("Photos");label(12,130,"Scanning card...",fg,2);presenter_show(&display);
  state_load();scan_begin(root);if(!scanning)native_open_collection();
- cache_open("/mnt/mmc/.qphotos/thumbs-v2.bin");
+ cache_open("/mnt/mmc/.photos/thumbs-v2.bin");
  if(cache)fcntl(fileno(cache),F_SETFD,FD_CLOEXEC);
  int dirty=1;long long status_at=now_ms()+30000;
  while(!stopping){

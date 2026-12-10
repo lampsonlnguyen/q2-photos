@@ -16,8 +16,8 @@ cmake -S "$work/source" -B "$work/build" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTE
 cmake --build "$work/build" --target webpdemux --parallel 2
 clang $flags -Oz -I"$work/source/src" -c src/webp-decode.c -o "$work/decode.o"
 clang $flags -Oz -c src/crt-q2.c -o "$work/crt.o"
-mkdir -p dist/.qphotos
-ld.lld -m elf32ltsmip -e __start --dynamic-linker /lib/ld-linux-mipsn8.so.1 --image-base=0x400000 -z noexecstack --hash-style=sysv --gc-sections -s -o dist/.qphotos/webp-decode "$work/decode.o" "$work/crt.o" "$work/build/libwebpdemux.a" "$work/build/libwebp.a" "$work/build/libsharpyuv.a" "$sysroot/lib/libm.so.6" "$sysroot/lib/libc.so.6" "$sysroot/lib/libgcc_s.so.1" "$sysroot/lib/ld-linux-mipsn8.so.1"
-cp "$work/source/COPYING" dist/.qphotos/LICENSE-webp
-cp "$work/source/PATENTS" dist/.qphotos/PATENTS-webp
-file dist/.qphotos/webp-decode
+mkdir -p dist/.photos
+ld.lld -m elf32ltsmip -e __start --dynamic-linker /lib/ld-linux-mipsn8.so.1 --image-base=0x400000 -z noexecstack --hash-style=sysv --gc-sections -s -o dist/.photos/webp-decode "$work/decode.o" "$work/crt.o" "$work/build/libwebpdemux.a" "$work/build/libwebp.a" "$work/build/libsharpyuv.a" "$sysroot/lib/libm.so.6" "$sysroot/lib/libc.so.6" "$sysroot/lib/libgcc_s.so.1" "$sysroot/lib/ld-linux-mipsn8.so.1"
+cp "$work/source/COPYING" dist/.photos/LICENSE-webp
+cp "$work/source/PATENTS" dist/.photos/PATENTS-webp
+file dist/.photos/webp-decode

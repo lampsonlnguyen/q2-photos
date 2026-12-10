@@ -42,13 +42,13 @@ cmake --install "$work/heif-build"
 clang $flags -Oz -std=gnu11 -I"$prefix/include" -c src/heif-first.c -o "$work/first.o"
 clang $flags -Oz -c src/crt-heic.c -o "$work/crt.o"
 clang $flags -Oz -c src/heic-compat.c -o "$work/compat.o"
-mkdir -p dist/.qphotos
+mkdir -p dist/.photos
 ld.lld -m elf32ltsmip -e __start --dynamic-linker /lib/ld-linux-mipsn8.so.1 --image-base=0x400000 -z noexecstack --hash-style=sysv --gc-sections -s \
- -o dist/.qphotos/heif-first "$work/first.o" "$work/crt.o" "$work/compat.o" --start-group "$prefix/lib/libheif.a" "$prefix/lib/libde265.a" --end-group \
+ -o dist/.photos/heif-first "$work/first.o" "$work/crt.o" "$work/compat.o" --start-group "$prefix/lib/libheif.a" "$prefix/lib/libde265.a" --end-group \
  "$sysroot/lib/libstdc++.so.6" "$sysroot/lib/libm.so.6" "$sysroot/lib/libpthread.so.0" "$sysroot/lib/libdl.so.2" "$sysroot/lib/librt.so.1" \
  "$sysroot/lib/libc.so.6" "$sysroot/lib/libgcc_s.so.1" "$sysroot/lib/ld-linux-mipsn8.so.1"
-cp "$work/heif/COPYING" dist/.qphotos/LICENSE-libheif
-cp "$work/de265/COPYING" dist/.qphotos/LICENSE-libde265
-file dist/.qphotos/heif-first
-mipsel-linux-gnu-readelf -h -d -V dist/.qphotos/heif-first
-ls -lh dist/.qphotos/heif-first
+cp "$work/heif/COPYING" dist/.photos/LICENSE-libheif
+cp "$work/de265/COPYING" dist/.photos/LICENSE-libde265
+file dist/.photos/heif-first
+mipsel-linux-gnu-readelf -h -d -V dist/.photos/heif-first
+ls -lh dist/.photos/heif-first

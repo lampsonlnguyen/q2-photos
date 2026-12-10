@@ -1,6 +1,6 @@
 # Build-time artwork, no device dependency. White shortcut glyph; blue app tile.
 import math, struct, zlib, pathlib
-out=pathlib.Path("dist/.qphotos")
+out=pathlib.Path("dist/.photos")
 out.mkdir(parents=True,exist_ok=True)
 def png(path,n,shortcut):
     def pixel(x,y):

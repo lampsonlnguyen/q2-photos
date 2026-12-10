@@ -33,13 +33,13 @@ jobs:
         run: python3 tests/device.py
       - run: |
           unzip -t dist/q2-photos.zip
-          file dist/.qphotos/q2-qphotos | grep -E 'ELF 32-bit LSB.*MIPS'
-          ls -lh dist/.qphotos/q2-qphotos dist/.qphotos/webp-decode dist/.qphotos/heif-first
-          file dist/.qphotos/heif-first | grep -E "ELF 32-bit LSB.*MIPS"
-          file dist/.qphotos/webp-decode | grep -E "ELF 32-bit LSB.*MIPS"
-          file dist/.qphotos/icon.png | grep -F "52 x 52"
-          file dist/.qphotos/icon-40.png | grep -F "40 x 40"
-          file dist/.qphotos/pane.png | grep -F "96 x 96"
+          file dist/.photos/q2-photos | grep -E 'ELF 32-bit LSB.*MIPS'
+          ls -lh dist/.photos/q2-photos dist/.photos/webp-decode dist/.photos/heif-first
+          file dist/.photos/heif-first | grep -E "ELF 32-bit LSB.*MIPS"
+          file dist/.photos/webp-decode | grep -E "ELF 32-bit LSB.*MIPS"
+          file dist/.photos/icon.png | grep -F "52 x 52"
+          file dist/.photos/icon-40.png | grep -F "40 x 40"
+          file dist/.photos/pane.png | grep -F "96 x 96"
       - uses: actions/upload-artifact@v4
         with:
           name: q2-photos-development

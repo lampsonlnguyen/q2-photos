@@ -6,7 +6,7 @@ from heif_grid import make_grid
 root=pathlib.Path.cwd()
 sysroot=pathlib.Path(os.environ.get("Q2_SYSROOT",str(pathlib.Path.home()/".cache/q2/sysroot")))
 firmware=pathlib.Path(os.environ["Q2_TEST_ROOT"])
-q2=root/"dist/.qphotos"
+q2=root/"dist/.photos"
 qemu=["qemu-mipsel","-cpu","P5600","-L",str(sysroot)]
 def run(*cmd,timeout=60,**kw):
     subprocess.run(list(map(str,cmd)),check=True,timeout=timeout,**kw)
@@ -32,13 +32,13 @@ with tempfile.TemporaryDirectory() as d:
     Image.new("RGB",(16,16),"blue").save(gif_upper,format="GIF")
     (photos/".cache").mkdir();(photos/".cache"/"hidden.gif").touch()
     (photos/"fake.gif.txt").touch()
-    gifs=subprocess.check_output(qemu+[str(q2/"q2-qphotos"),"--list-gifs",str(photos)],text=True,timeout=15).splitlines()
+    gifs=subprocess.check_output(qemu+[str(q2/"q2-photos"),"--list-gifs",str(photos)],text=True,timeout=15).splitlines()
     assert set(gifs)=={str(gif_lower),str(gif_upper)},gifs
-    listing=subprocess.check_output(qemu+[str(q2/"q2-qphotos"),"--list",str(photos)],text=True,timeout=15)
+    listing=subprocess.check_output(qemu+[str(q2/"q2-photos"),"--list",str(photos)],text=True,timeout=15)
     if str(raw) not in listing or "a.png" not in listing:
-        subprocess.run(qemu+["-strace",str(q2/"q2-qphotos"),"--list",str(photos)],timeout=15)
+        subprocess.run(qemu+["-strace",str(q2/"q2-photos"),"--list",str(photos)],timeout=15)
         raise AssertionError(repr(listing))
-    run(*qemu,q2/"q2-qphotos","--preview",raw,out)
+    run(*qemu,q2/"q2-photos","--preview",raw,out)
     red(pix(out,375,320,187,160))
     red_png=d/"red.png";blue_png=d/"blue.png"
     Image.new("RGB",(128,64),"red").save(red_png)
@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as d:
     # Test a stock-FFmpeg animated GIF stream with the viewer's exact filter.
     gif=d/"anim.gif";imgs=[Image.open(red_png),Image.open(blue_png)]
     imgs[0].save(gif,save_all=True,append_images=imgs[1:],duration=[10,270],loop=0)
-    delays=subprocess.check_output(qemu+[str(q2/"q2-qphotos"),"--gif-delays",str(gif)],text=True,timeout=10)
+    delays=subprocess.check_output(qemu+[str(q2/"q2-photos"),"--gif-delays",str(gif)],text=True,timeout=10)
     assert delays.splitlines()==["10","270"],delays
     run(*stock,"-nostdin","-v","error","-y","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-ignore_loop","1","-i",gif,"-an","-sn","-dn","-vf","fps=10,scale=375:320:force_original_aspect_ratio=decrease,pad=375:320:(ow-iw)/2:(oh-ih)/2:black,setsar=1","-f","rawvideo","-pix_fmt","rgb24","-threads","1",stream)
     frames=stream.read_bytes()
