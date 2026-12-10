@@ -1,0 +1,3 @@
+# Q2 Photos v0.1.0 Beta 13
+
+Retains the existing libheif/libde265 decoder. Support wider tiled panoramas within the same area and worker memory limits, enable libheif's known-input-quirk correction, and verify availability of the HEVC backend. Retain a valid cached HEIC preview if full-screen decoding fails rather than showing a black screen; no extra image buffer. New UI regression test and pinned real-camera HEIC compatibility report from Ente test-fixtures. Fixture compatibility results are observational, not a blanket guarantee. Physical device performance and the user's exact file remain unverified. Both official and standalone packages are produced. No firmware changes.

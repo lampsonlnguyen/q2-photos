@@ -46,6 +46,15 @@ jobs:
           file dist/.photos/icon.png | grep -F "52 x 52"
           file dist/.photos/icon-40.png | grep -F "40 x 40"
           file dist/.photos/pane.png | grep -F "96 x 96"
+      - name: Real camera HEIC compatibility report
+        continue-on-error: true
+        run: python3 tests/heic_camera.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: heic-camera-compatibility
+          path: build/heic-report/*.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: q2-photos-development
@@ -54,7 +63,7 @@ jobs:
             dist/qphotos-testing.zip
           if-no-files-found: error
   beta-release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.0-beta.12'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.0-beta.13'
     needs: [host, q2]
     runs-on: ubuntu-24.04
     permissions:
@@ -73,4 +82,4 @@ jobs:
           sha256sum dist/q2-photos.zip > dist/q2-photos.zip.sha256
           unzip -t dist/qphotos-testing.zip
           sha256sum dist/qphotos-testing.zip > dist/qphotos-testing.zip.sha256
-          gh release create v0.1.0-beta.12 dist/q2-photos.zip dist/q2-photos.zip.sha256 dist/qphotos-testing.zip dist/qphotos-testing.zip.sha256 --target "$GITHUB_SHA" --prerelease --title "Q2 Photos v0.1.0 Beta 12" --notes-file docs/beta12-notes.md
+          gh release create v0.1.0-beta.13 dist/q2-photos.zip dist/q2-photos.zip.sha256 dist/qphotos-testing.zip dist/qphotos-testing.zip.sha256 --target "$GITHUB_SHA" --prerelease --title "Q2 Photos v0.1.0 Beta 13" --notes-file docs/beta13-notes.md

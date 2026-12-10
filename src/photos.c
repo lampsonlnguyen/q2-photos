@@ -509,7 +509,7 @@ static const char *collection_title="All Photos";
 static int slide_delay(void){return (int)saved.delay*1000;}
 static int touch_x=-1,touch_y,tap_x,tap_y;
 static long long touch_at,last_tap;
-static int preview_ready;
+static int preview_ready,preview_only;
 static uint8_t *slide_from;
 static int slide_dir;
 static long long slide_start;
@@ -999,7 +999,8 @@ static void render(void){
    translucent_caption(36,264,W-72,36);
    snprintf(text,sizeof text,"%d of %d  %s",selected-lo+1,hi-lo,basename_of(at(selected)->path));
    label_clip(48,274,text,0xffffff,2,324);
-   if(zoom&&zoom_ready==0)label(260,243,"Loading 2x",0xffffff,1);
+   if(preview_only&&zoom_ready!=1)centered(244,"Preview quality",0xffffff,1,20,W-20);
+   else if(zoom&&zoom_ready==0)label(260,243,"Loading 2x",0xffffff,1);
   }
   return;
  }
@@ -1014,7 +1015,7 @@ static void render(void){
 static void reset_view(void){
  cancel_job();animation_stop();anim_disabled=anim_finished=anim_retries=0;view_state=0;
  zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();
- last_tap=0;preview_ready=0;
+ last_tap=0;preview_ready=preview_only=0;
  if(selected>=lo&&selected<hi){
   int slot=selected-first;
   if(slot>=0&&slot<SLOTS&&tile_state[slot]==1){
@@ -1274,12 +1275,26 @@ static int update_collages(void){
  }
  return changed;
 }
+/* If a full-screen HEIC decode fails, retain an already validated gallery
+ * preview instead of replacing it with a black screen. Expand in place
+ * backwards: every source pixel is consumed before it can be overwritten. */
+static int retain_heic_preview(void){
+ if(!preview_ready||!is_heif(at(selected)->path))return 0;
+ int slot=selected-first;
+ if(slot>=0&&slot<SLOTS&&tile_state[slot]==1)memcpy(shot,thumbs[slot],CACHE_PIXELS);
+ else if(!cache_read(photo_key(at(selected)->path),shot))return 0;
+ for(int y=H-1;y>=0;y--)for(int x=W-1;x>=0;x--){
+  size_t src=3*((size_t)(y*TH/H)*TW+x*TW/W),dst=3*((size_t)y*W+x);
+  memmove(shot+dst,shot+src,3);
+ }
+ preview_only=1;preview_ready=0;return 1;
+}
 static int update_decode(void){
  if(screen==ALBUMS)return update_collages();
  if(job.pid){
   int i=job.index,w=job.w;uint64_t key=job.key;uint8_t *dst=w==W?shot:w==W*2?zoomshot:thumbs[i-first];
   int done=finish_job(dst);if(!done)return 0;
-  if(w==W){preview_ready=0;view_state=(signed char)done;next_slide=now_ms()+slide_delay();if(done==1){remember(at(i)->id);reveal_caption();}}
+  if(w==W){if(done!=1&&retain_heic_preview())done=1;preview_ready=0;view_state=(signed char)done;next_slide=now_ms()+slide_delay();if(done==1){remember(at(i)->id);reveal_caption();}}
   else if(w==W*2)zoom_ready=done;
   else {tile_state[i-first]=(signed char)done;if(done==1&&key==photo_key(at(i)->path))cache_write(key,dst);}
   return 1;
@@ -1287,7 +1302,7 @@ static int update_decode(void){
  if(screen!=GRID&&screen!=VIEW)return 0;
  if(hi<=lo)return 0;
  if(view){
-  if(!view_state){if(!start_job(at(selected)->path,selected,W,H)){view_state=-1;return 1;}}
+  if(!view_state){if(!start_job(at(selected)->path,selected,W,H)){view_state=retain_heic_preview()?1:-1;if(view_state==1)reveal_caption();return 1;}}
   else if(zoom&&zoomshot&&!zoom_ready&&view_state==1){if(!start_job(at(selected)->path,selected,W*2,H*2)){zoom_ready=-1;return 1;}}
  }
  else {

@@ -32,8 +32,8 @@ static int tiles(const struct heif_image_handle *handle,struct heif_decoding_opt
  if(heif_image_handle_get_image_tiling(handle,1,&t).code)return 0;
  if(!t.num_columns||!t.num_rows||(uint64_t)t.num_columns*t.num_rows<2||
     (uint64_t)t.num_columns*t.num_rows>256||!t.tile_width||!t.tile_height||
-    !t.image_width||!t.image_height||t.image_width>8192||t.image_height>8192||
-    t.tile_width>8192||t.tile_height>8192||t.left_offset>=t.tile_width||t.top_offset>=t.tile_height||
+    !t.image_width||!t.image_height||t.image_width>16384||t.image_height>16384||(uint64_t)t.image_width*t.image_height>UINT64_C(67108864)||
+    t.tile_width>8192||t.tile_height>8192||(uint64_t)t.tile_width*t.tile_height>8000000||t.left_offset>=t.tile_width||t.top_offset>=t.tile_height||
     (uint64_t)t.tile_width*t.num_columns<t.image_width+t.left_offset||
     (uint64_t)t.tile_height*t.num_rows<t.image_height+t.top_offset||t.number_of_extra_dimensions)return 0;
  int dw,dh;fit((int)t.image_width,(int)t.image_height,w,h,&dw,&dh);
@@ -70,6 +70,7 @@ int main(int argc,char **argv){
  struct heif_decoding_options *opt=NULL;
  unsigned char *out=NULL;FILE *f=NULL;
  if(!ctx)goto end;
+ if(!heif_have_decoder_for_format(heif_compression_HEVC)){failure="HEVC decoder unavailable";goto end;}
  heif_context_set_maximum_image_size_limit(ctx,8192);
  heif_context_set_max_decoding_threads(ctx,0);
 #if MODERN
@@ -82,12 +83,13 @@ int main(int argc,char **argv){
  error=heif_context_get_primary_image_handle(ctx,&handle);
  if(error.code){failure=error.message;goto end;}
  int iw=heif_image_handle_get_width(handle),ih=heif_image_handle_get_height(handle);
- if(iw<1||ih<1||iw>8192||ih>8192){failure="HEIC dimensions exceed limit";goto end;}
+ if(iw<1||ih<1||iw>16384||ih>16384||(uint64_t)iw*ih>UINT64_C(67108864)){failure="HEIC dimensions exceed limit";goto end;}
  int dw,dh;fit(iw,ih,w,h,&dw,&dh);
  opt=heif_decoding_options_alloc();if(!opt)goto end;
  opt->convert_hdr_to_8bit=1;
 #if MODERN
  opt->num_codec_threads=1;
+ opt->autocorrect_broken_input=1;
 #endif
  out=calloc((size_t)w*h,3);if(!out)goto end;
  heif_item_id ids[16];int nt=heif_image_handle_get_list_of_thumbnail_IDs(handle,ids,16);

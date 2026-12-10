@@ -110,6 +110,17 @@ int main(void){
  assert(screen==VIEW&&at(selected)->id==saved.recent[0]&&hi==albums[0].end-albums[0].start);
  back();back();assert(stopping);stopping=0;native_mode=0;
  saved.nrecent=1;saved.recent[0]=0;native_entry("resume","");native_open_collection();assert(screen==GRID&&!hi);native_mode=0;
+ /* Preserve the already-decoded HEIC thumbnail if the full image fails. */
+ assert(append("/photos/fallback.heic",&st));qsort(photos,count,sizeof *photos,compare);make_albums();
+ enter_grid(0,count,0,0);
+ for(int i=0;i<hi;i++)if(is_heif(at(i)->path))selected=i;
+ sync_grid();slot=selected-first;assert(slot>=0&&slot<SLOTS);tile_state[slot]=1;
+ for(int j=0;j<CACHE_PIXELS;j++)thumbs[slot][j]=(unsigned char)(j%251);
+ open_view();assert(preview_ready&&!preview_only);
+ memset(shot,0,sizeof shot);assert(retain_heic_preview()&&preview_only&&!preview_ready);
+ for(int y=0;y<H;y+=31)for(int x=0;x<W;x+=37)
+  assert(!memcmp(shot+3*((size_t)y*W+x),thumbs[slot]+3*((size_t)(y*TH/H)*TW+x*TW/W),3));
+ back();
  /* Real file metadata invalidates the completed mosaic in the same cache. */
  char cpath[4096],p1[4096],p2[4096];snprintf(cpath,sizeof cpath,"%s/cache",dir);
  snprintf(p1,sizeof p1,"%s/a.jpg",dir);snprintf(p2,sizeof p2,"%s/b.jpg",dir);

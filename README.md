@@ -49,3 +49,6 @@ Download `qphotos-testing.zip` from releases and extract it to the microSD root.
 
 ### HEIC troubleshooting (Beta 12)
 The gallery tries the installed helper directly, then stages a private executable in `/tmp` if SD execution fails. The temporary helper is removed on completion, cancellation or timeout. HEIC has a 60-second deadline without increasing the 96 MiB decoder address-space limit. Large images prefer their primary-associated embedded preview when suitable. The viewer reports decoder errors. If a particular iPhone HEIC still fails, provide the original file and the displayed error for reproduction. No firmware changes.
+
+### HEIC compatibility (Beta 13)
+Retains libheif + libde265 only. Wide tiled panoramas are accepted up to 16,384 pixels per side, while the total image limit remains 64 megapixels and individual tile area is capped at 8 megapixels. Known broken-input quirks are handled by libheif. If a full-resolution HEIC view fails, a valid existing thumbnail can be displayed instead, labeled Preview quality, without another image allocation. CI generates a compatibility report using pinned Ente real camera fixtures; failures are reported individually, not treated as universal support. QEMU timings are not hardware measurements. The 96 MiB worker limit is unchanged.
