@@ -348,7 +348,8 @@ static int start_job(const char *path,int index,int w,int h){
   static const char *orient[]={"","","hflip,","hflip,vflip,","vflip,","transpose=clock,hflip,","transpose=clock,","transpose=clock,vflip,","transpose=cclock,"};
   snprintf(ww,sizeof ww,"%d",w);snprintf(hh,sizeof hh,"%d",h);
   snprintf(filter,sizeof filter,"%sscale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1",jpeg?orient[md.orientation]:"",w,h,w,h);
-  if(eq(ext(path),"webp"))helper_exec(webp_helper(),path,temp,ww,hh);
+  /* Keep FFmpeg still-image fallback on hosts or older incomplete installs. */
+  if(eq(ext(path),"webp")&&access(webp_helper(),R_OK)==0)helper_exec(webp_helper(),path,temp,ww,hh);
   if(is_heif(path)&&!eq(ext(path),"avif")){
 #ifdef HOST
    const char *helper=getenv("QPHOTOS_HEIF_HELPER");if(!helper)helper=HEIF_HELPER;
