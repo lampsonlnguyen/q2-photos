@@ -26,3 +26,6 @@ RGB565/RG565 (little-endian), RGB565BE, RGB8888/RGBX8888 (RGBX byte order), RGBA
 Grid uses the built-in Photos geometry. Hold Centre to switch to Cover Flow, which has animated perspective transitions and direct cover touch targets. Exact-size 375×320 raw wallpapers (such as Toolbox exports) can open without a dimension suffix; other raw images require dimensions.
 
 For the current beta, see [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases). The build workflow also publishes a `photos-renderer-screenshots` artifact for visual comparison of the C renderer.
+
+## Native Q2 menus
+Photos now uses the same Q2SPOT/1 native list protocol as Mixtape. The firmware draws the main menu, Albums and Settings, including native switches and choices; Grid/Cover Flow and image viewing use the C screen renderer. Requires Q2 Pod's `screen` capability. The app is manually installed in `.qphotos` and appears in Library → Apps on standard firmware. See [integration notes](docs/native-integration.md).

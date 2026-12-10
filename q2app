@@ -1,4 +1,5 @@
 name=Photos
 row=library
-game=1
 wifi=0
+stop=0
+nativephotos=1

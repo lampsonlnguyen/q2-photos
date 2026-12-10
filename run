@@ -1,0 +1,20 @@
+#!/bin/sh
+# Same launcher contract as Mixtape: run from /tmp, not the mounted card.
+pid=/tmp/q2-qphotos
+if [ "$1" != --loop ]; then
+    [ -f "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null && exit 0
+    dir=$(cd "$(dirname "$0")" && pwd)
+    cp -f "$dir/q2-qphotos" /tmp/q2-qphotos.bin && chmod 755 /tmp/q2-qphotos.bin || exit 1
+    cp -f "$0" /tmp/q2-qphotos.run || exit 1
+    cd /tmp
+    exec /bin/sh /tmp/q2-qphotos.run --loop
+fi
+(
+    child=
+    trap '[ -n "$child" ] && kill -TERM "$child" 2>/dev/null && wait "$child"; rm -f /tmp/q2-qphotos.bin /tmp/q2-qphotos.run "$pid"; exit 0' TERM INT
+    nice -n 10 /tmp/q2-qphotos.bin --browse &
+    child=$!
+    wait "$child"
+    rm -f /tmp/q2-qphotos.bin /tmp/q2-qphotos.run "$pid"
+) </dev/null >/dev/null 2>&1 &
+echo $! > "$pid"

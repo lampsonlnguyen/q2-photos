@@ -10,13 +10,17 @@ build/font-generated.h: tools/font.py
 	python3 tools/font.py
 build/q2-faces.h: tools/q2_faces.py
 	python3 tools/q2_faces.py
-build/photos.o: build/font-generated.h build/q2-faces.h src/metadata.h src/qoi.h src/look.h src/gif-timing.h
+build/photos.o: build/font-generated.h build/q2-faces.h src/metadata.h src/qoi.h src/look.h src/gif-timing.h src/native-pages.h
 build/%.o: src/%.c
 	mkdir -p build
 	$(Q2_CC) $(Q2_FLAGS) -Ibuild -c $< -o $@
 $(CARD)/q2-qphotos: build/photos.o build/crt-q2.o
 	mkdir -p $(CARD)
 	$(Q2_LD) $(Q2_LINK) -o $@ $^ $(LIBS)
+$(CARD)/run: run
+	mkdir -p $(CARD)
+	cp $< $@
+	chmod 755 $@
 $(CARD)/q2app: q2app
 	mkdir -p $(CARD)
 	cp $< $@
@@ -35,22 +39,22 @@ $(CARD)/webp-decode: src/webp-decode.c tools/build-webp-q2.sh src/crt-q2.c src/m
 	SYSROOT="$(SYSROOT)" bash tools/build-webp-q2.sh
 $(CARD)/heif-first: src/heif-first.c src/crt-heic.c src/heic-compat.c tools/build-heic-q2.sh
 	Q2_SYSROOT="$(SYSROOT)" bash tools/build-heic-q2.sh
-dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app $(CARD)/art.stamp $(CARD)/LICENSE $(CARD)/FONT-LICENSE $(CARD)/webp-decode $(CARD)/heif-first
-	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app .qphotos/icon.png .qphotos/icon-40.png .qphotos/pane.png .qphotos/LICENSE .qphotos/FONT-LICENSE .qphotos/GUST-FONT-LICENSE.txt .qphotos/LIBERATION-LICENSE.txt .qphotos/webp-decode .qphotos/LICENSE-webp .qphotos/PATENTS-webp .qphotos/heif-first .qphotos/LICENSE-libheif .qphotos/LICENSE-libde265
-build/photos-host: src/photos.c src/qoi.h src/metadata.h src/look.h src/gif-timing.h build/font-generated.h build/q2-faces.h
+dist/q2-photos.zip: $(CARD)/q2-qphotos $(CARD)/q2app $(CARD)/run $(CARD)/art.stamp $(CARD)/LICENSE $(CARD)/FONT-LICENSE $(CARD)/webp-decode $(CARD)/heif-first
+	cd dist && rm -f q2-photos.zip && zip -q q2-photos.zip .qphotos/q2-qphotos .qphotos/q2app .qphotos/run .qphotos/icon.png .qphotos/icon-40.png .qphotos/pane.png .qphotos/LICENSE .qphotos/FONT-LICENSE .qphotos/GUST-FONT-LICENSE.txt .qphotos/LIBERATION-LICENSE.txt .qphotos/webp-decode .qphotos/LICENSE-webp .qphotos/PATENTS-webp .qphotos/heif-first .qphotos/LICENSE-libheif .qphotos/LICENSE-libde265
+build/photos-host: src/photos.c src/qoi.h src/metadata.h src/look.h src/gif-timing.h src/native-pages.h build/font-generated.h build/q2-faces.h
 	mkdir -p build
 	$(CC) -Ibuild -DHOST -O2 -std=gnu11 -Wall -Wextra -o $@ $<
 build/heif-first-host: src/heif-first.c
 	mkdir -p build
 	$(CC) -O2 -Wall -Wextra -o $@ $< $$(pkg-config --cflags --libs libheif)
 heif-q2: $(CARD)/heif-first
-build/ui-test: tests/ui.c src/photos.c src/qoi.h src/metadata.h src/look.h src/gif-timing.h build/font-generated.h build/q2-faces.h
+build/ui-test: tests/ui.c src/photos.c src/qoi.h src/metadata.h src/look.h src/gif-timing.h src/native-pages.h build/font-generated.h build/q2-faces.h
 	mkdir -p build
 	$(CC) -Ibuild -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -o $@ $<
 build/webp-decode-host: src/webp-decode.c src/metadata.h
 	mkdir -p build
 	$(CC) -O2 -Wall -Wextra -o $@ $< -lwebpdemux -lwebp
-build/render-test: tests/render.c src/photos.c src/qoi.h src/metadata.h src/look.h src/gif-timing.h build/font-generated.h build/q2-faces.h
+build/render-test: tests/render.c src/photos.c src/qoi.h src/metadata.h src/look.h src/gif-timing.h src/native-pages.h build/font-generated.h build/q2-faces.h
 	mkdir -p build
 	$(CC) -Ibuild -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -o $@ $<
 render-check: build/render-test
@@ -59,6 +63,7 @@ render-check: build/render-test
 	python3 -c 'from PIL import Image; from pathlib import Path; [(Image.open(p).save(p.with_suffix(".png")), p.unlink()) for p in Path("build/rendered").glob("*.ppm")]'
 check: build/photos-host build/ui-test build/webp-decode-host
 	./build/ui-test
+	python3 tests/native.py
 	python3 tests/smoke.py
 	python3 tests/cache_raw.py
 	python3 tests/animation.py

@@ -437,6 +437,8 @@ static signed char tile_state[SLOTS],view_state;
 enum { MENU, ALBUMS, GRID, VIEW, OPTIONS, SETTINGS, DETAILS };
 static int screen=MENU,menu_choice,menu_top,album_choice,album_top,from_album,lo,hi,option_choice,option_top,setting_choice;
 static int selected,first,view,info=1,zoom,slideshow,wheel,light;
+static int native_mode;
+static char native_album[17];
 static long long next_slide,centre_down=-1;
 static int slide_delay(void){return (int)saved.delay*1000;}
 static int touch_x=-1,touch_y;
@@ -865,7 +867,7 @@ static void back(void){
  if(screen==DETAILS||screen==OPTIONS){screen=VIEW;next_slide=now_ms()+slide_delay();return;}
  if(screen==SETTINGS){screen=MENU;return;}
  if(view){cancel_job();animation_stop();screen=GRID;view=slideshow=zoom=zoom_ready=0;free(zoomshot);zoomshot=NULL;flow_snap();sync_grid();}
- else if(screen==GRID){cancel_job();flow_snap();screen=from_album?ALBUMS:MENU;}
+ else if(screen==GRID){cancel_job();flow_snap();if(native_mode)stopping=1;else screen=from_album?ALBUMS:MENU;}
  else if(screen==ALBUMS)screen=MENU;
  else stopping=1;
 }
@@ -967,6 +969,7 @@ static void theme(void){
  look=read_look("/mnt/data/config.ini","/mnt/data/q2pod-theme",getenv("Q2_POPUP"),t?t->tm_hour:12);
  light=look.light;bg=look.page;fg=look.ink;accent=look.pick;bar_bg=look.bar;bar_fg=look.ink;
 }
+#include "native-pages.h"
 static int preview(const char *path,const char *output,int thumb){
  static uint8_t pixels[W*H*3];int w=thumb?TW:W,h=thumb?TH:H;
  uint64_t key=thumb?photo_key(path):0;
@@ -983,6 +986,7 @@ write:;
 }
 int main(int argc,char **argv){
  signal(SIGINT,stop_signal);signal(SIGTERM,stop_signal);
+ if(argc==2&&!strcmp(argv[1],"--browse"))return native_serve();
  /* Small diagnostic for source-timing validation on the actual MIPS build. */
  if(argc==3&&!strcmp(argv[1],"--gif-delays")){
   FILE *f=fopen(argv[2],"rb");if(!f)return 1;
@@ -1029,6 +1033,7 @@ int main(int argc,char **argv){
   for(int i=0;i<count;i++)free(photos[i].path);
   free(photos);free(albums);return truncated?2:0;
  }
+ if(native_entry(getenv("Q2_URI"),getenv("Q2_CONTEXT"))<0)return 2;
  int input_fd=bind_socket();if(input_fd<0)return 1;
  int fb=open("/dev/fb0",O_RDWR|O_CLOEXEC);struct fb_var_screeninfo v;struct fb_fix_screeninfo f;
  if(fb<0||ioctl(fb,FBIOGET_VSCREENINFO,&v)||ioctl(fb,FBIOGET_FSCREENINFO,&f)||v.xres!=H||v.yres!=W||v.bits_per_pixel!=32||v.red.offset!=16||v.green.offset!=8||v.blue.offset!=0||v.xoffset||f.line_length%4||f.line_length<H*4||
@@ -1037,14 +1042,14 @@ int main(int argc,char **argv){
  if(map==MAP_FAILED){close(fb);close(input_fd);unlink(SOCKET_PATH);return 1;}
  stride=f.line_length/4;fbmem=(uint32_t*)map+(size_t)v.yoffset*stride;theme();
  rect(0,0,W,H,bg);status_header("Photos");label(12,130,"Scanning card...",fg,2);
- state_load();scan_begin(root);
+ state_load();scan_begin(root);if(!scanning)native_open_collection();
  cache_open("/mnt/mmc/.qphotos/thumbs-v2.bin");
  if(cache)fcntl(fileno(cache),F_SETFD,FD_CLOEXEC);
  int dirty=1;long long status_at=now_ms()+30000;
  while(!stopping){
   if(screen!=VIEW&&now_ms()>=status_at){theme();dirty=1;status_at=now_ms()+30000;}
   if(save_due&&now_ms()>=save_due){if(!state_save())save_due=0;}
-  if(scanning){scan_slice();dirty=1;if(!scanning){if(count)qsort(photos,count,sizeof *photos,compare);make_albums();}}
+  if(scanning){scan_slice();dirty=1;if(!scanning){if(count)qsort(photos,count,sizeof *photos,compare);make_albums();native_open_collection();}}
   else if(count){if(update_decode())dirty=1;if(update_animation())dirty=1;}
   if(screen==VIEW&&slideshow&&view_state&&now_ms()>=next_slide){
    int delta=saved.shuffle&&hi-lo>1?1+rand()%(hi-lo-1):1;move_selection(delta);next_slide=now_ms()+slide_delay();dirty=1;
