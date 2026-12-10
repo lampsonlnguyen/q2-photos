@@ -51,21 +51,24 @@ int main(int argc,char **argv){
  int prev=0,total=0;int64_t timeline=0,next_sample=0;
  while(WebPAnimDecoderHasMoreFrames(dec)){
   uint8_t *rgba=NULL;int timestamp=0;
-  if(!WebPAnimDecoderGetNext(dec,&rgba,&timestamp)||!rgba||
-     !scale(rgba,info.canvas_width,info.canvas_height,pixels,w,h,orientation))goto end;
+  if(!WebPAnimDecoderGetNext(dec,&rgba,&timestamp)||!rgba)goto end;
   int64_t delta=(int64_t)timestamp-prev;prev=timestamp;
   unsigned duration=delta>0&&delta<=0xffffff?(unsigned)delta:100;
   int frames=1;
   if(stream&&!timed){
    /* Sample the original timeline every 100ms instead of rounding each
     * frame up (which would turn a fast GIF/WebP into slow motion). */
-   timeline+=duration;frames=0;
-   while(next_sample<timeline&&frames<6000){frames++;next_sample+=100;}
+   timeline+=duration;
+   frames=next_sample<timeline?(int)((timeline-next_sample+99)/100):0;
+   next_sample+=(int64_t)frames*100;
   }
+  /* Decoding still composites every source frame, but discarded samples
+   * do not need rescaling. Pipe backpressure bounds even very long holds. */
+  if(frames&&!scale(rgba,info.canvas_width,info.canvas_height,pixels,w,h,orientation))goto end;
   for(int n=0;n<frames;n++){
    if(timed){unsigned char b[4]={duration,duration>>8,duration>>16,duration>>24};if(fwrite(b,1,4,out)!=4)goto end;}
    if(fwrite(pixels,3,(size_t)w*h,out)!=(size_t)w*h||fflush(out))goto end;
-   if(++total>=6000){rc=0;goto end;}
+   total=1;
   }
   if(!stream)break;
  }

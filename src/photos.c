@@ -983,6 +983,14 @@ write:;
 }
 int main(int argc,char **argv){
  signal(SIGINT,stop_signal);signal(SIGTERM,stop_signal);
+ /* Small diagnostic for source-timing validation on the actual MIPS build. */
+ if(argc==3&&!strcmp(argv[1],"--gif-delays")){
+  FILE *f=fopen(argv[2],"rb");if(!f)return 1;
+  if(!gif_header(f)){fclose(f);return 1;}
+  unsigned ms;int r,n=0;
+  while((r=gif_delay(f,&ms))==1){printf("%u\n",ms);if(++n>=100000){fclose(f);return 1;}}
+  fclose(f);return r==0&&n?0:1;
+ }
 #ifdef HOST
  if(argc==3&&!strcmp(argv[1],"--metadata")){Metadata md=metadata(argv[2]);printf("%u %u %u\n%s\n%s\n",md.w,md.h,md.orientation,md.camera,md.date);return 0;}
  if(argc==4&&!strcmp(argv[1],"--animation-timing")){

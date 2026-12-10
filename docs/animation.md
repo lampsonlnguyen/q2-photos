@@ -5,3 +5,5 @@ Original mode sends every GIF frame from firmware FFmpeg with -vsync 0. The C GI
 The common unrotated/unzoomed framebuffer path writes directly in physical row order without per-pixel scaling or redundant clearing. The settings file accepts Beta 1 and Beta 2 records and defaults old installs to Original.
 
 The Q2's true sustained maximum depends on codec, dimensions, CPU and panel refresh. High source frame rates may not be achievable in real time. Host tests and MIPS firmware decoder tests verify timing protocol, not physical performance.
+
+WebP battery mode skips resizing frames that will not be sampled, while still decoding composition/disposal correctly. Long animations no longer have a 6000-output-frame truncation limit. The MIPS build's `--gif-delays` diagnostic verifies exact source delays on target architecture.

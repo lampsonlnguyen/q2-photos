@@ -76,7 +76,9 @@ with tempfile.TemporaryDirectory() as d:
         red(pix(out,375,320,187,160))
     # Test a stock-FFmpeg animated GIF stream with the viewer's exact filter.
     gif=d/"anim.gif";imgs=[Image.open(red_png),Image.open(blue_png)]
-    imgs[0].save(gif,save_all=True,append_images=imgs[1:],duration=300,loop=0)
+    imgs[0].save(gif,save_all=True,append_images=imgs[1:],duration=[10,270],loop=0)
+    delays=subprocess.check_output(qemu+[str(q2/"q2-qphotos"),"--gif-delays",str(gif)],text=True,timeout=10)
+    assert delays.splitlines()==["10","270"],delays
     run(*stock,"-nostdin","-v","error","-y","-protocol_whitelist","file,pipe","-threads","1","-filter_threads","1","-ignore_loop","1","-i",gif,"-an","-sn","-dn","-vf","fps=10,scale=375:320:force_original_aspect_ratio=decrease,pad=375:320:(ow-iw)/2:(oh-ih)/2:black,setsar=1","-f","rawvideo","-pix_fmt","rgb24","-threads","1",stream)
     frames=stream.read_bytes()
     assert len(frames)>=2*frame and len(frames)%frame==0

@@ -48,3 +48,12 @@ with tempfile.TemporaryDirectory() as tmp:
     out=subprocess.check_output([app,"--animation-timing",quick,"original"],env=env,text=True,timeout=18)
     assert [int(x.split()[0]) for x in out.splitlines()]==[10,20,30,40],out
 print("Original variable GIF/WebP timing, 100fps GIF source delay, and 10Hz battery mode passed.")
+
+# Direct parser regression: missing/zero graphic-control delay uses 100ms;
+# malformed/truncated GIF cannot produce a fabricated frame.
+with tempfile.TemporaryDirectory() as tmp:
+    p=pathlib.Path(tmp)/"static.gif"
+    Image.new("RGB",(2,2),"red").save(p)
+    assert subprocess.check_output([app,"--gif-delays",p],text=True).strip()=="100"
+    p.write_bytes(p.read_bytes()[:-2])
+    assert subprocess.run([app,"--gif-delays",p],stdout=subprocess.DEVNULL).returncode!=0
