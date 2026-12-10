@@ -443,7 +443,10 @@ static char native_album[17];
 static long long next_slide,centre_down=-1,caption_until;
 static const char *collection_title="All Photos";
 static int slide_delay(void){return (int)saved.delay*1000;}
-static int touch_x=-1,touch_y;
+static int touch_x=-1,touch_y,tap_x,tap_y;
+static long long touch_at,last_tap;
+static int preview_ready;
+static char album_title[256];
 static uint32_t *fbmem;static unsigned stride;
 static uint32_t fg=0xffffff,bg=0,accent=0x424242;
 static Look look={.theme=MINIMAL,.rounded=1,.clock24=1,.page=0,.ink=0xffffff,.quiet=0x8c8c8c,.pick=0x424242,.pick_ink=0xffffff,.wheel_step=28*16};
@@ -835,7 +838,12 @@ static void render(void){
  if(hi<=lo){status_header(collection_title);centered(125,"No photos",fg,2,20,W-20);centered(162,"Return to go back",look.quiet,1,20,W-20);return;}
  if(view){
   if(view_state==1)draw_view_image();
-  else centered(140,view_state<0?"Cannot open photo":"Loading photo…",0xffffff,2,20,W-20);
+  else if(view_state==0&&preview_ready){
+   /* The same RGB buffer is reused: no additional full-frame allocation.
+    * A cached thumbnail appears immediately, then the full decode replaces it. */
+   image(shot,TW,TH,0,0,W,H,1);
+   translucent_caption(120,228,135,28);centered(234,"Loading…",0xffffff,1,126,249);
+  }else centered(140,view_state<0?"Cannot open photo":"Loading photo…",0xffffff,2,20,W-20);
   if(info||view_state!=1){
    translucent_caption(36,264,W-72,36);
    snprintf(text,sizeof text,"%d of %d  %s",selected-lo+1,hi-lo,basename_of(at(selected)->path));
@@ -852,7 +860,17 @@ static void render(void){
  snprintf(text,sizeof text,"%d of %d%s  ·  %s",selected-lo+1,hi-lo,truncated?"+":"",saved.layout?"Cover Flow":"Grid");
  inset=corner_x(300,font_size(1));centered(300,text,look.quiet,1,inset,W-inset);
 }
-static void reset_view(void){cancel_job();animation_stop();anim_disabled=anim_finished=anim_retries=0;view_state=0;zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();}
+static void reset_view(void){
+ cancel_job();animation_stop();anim_disabled=anim_finished=anim_retries=0;view_state=0;
+ zoom=zoom_ready=pan_x=pan_y=rotation=0;free(zoomshot);zoomshot=NULL;next_slide=now_ms()+slide_delay();
+ last_tap=0;preview_ready=0;
+ if(selected>=lo&&selected<hi){
+  int slot=selected-first;
+  if(slot>=0&&slot<SLOTS&&tile_state[slot]==1){
+   memcpy(shot,thumbs[slot],sizeof thumbs[slot]);preview_ready=1;
+  }else preview_ready=cache_read(photo_key(at(selected)->path),shot);
+ }
+}
 static int wrap(int x,int n){if(n<=0)return 0;x%=n;return x<0?x+n:x;}
 static int grid_page(void){
  if(saved.layout){int p=selected-3;if(p<lo)p=lo;if(p>hi-SLOTS)p=hi-SLOTS;return p<lo?lo:p;}
@@ -890,7 +908,7 @@ static void choose(void){
   else if(menu_choice==5){screen=SETTINGS;setting_choice=0;}
   else stopping=1;
  }else if(screen==ALBUMS&&album_count){
-  enter_grid(albums[album_choice].start,albums[album_choice].end,1,0);
+  enter_grid(albums[album_choice].start,albums[album_choice].end,1,0);album_name(album_choice,album_title,sizeof album_title);collection_title=album_title;
  }else if(screen==OPTIONS){
   screen=VIEW;
   if(option_choice==1){slideshow=!slideshow;next_slide=now_ms()+slide_delay();}
@@ -930,6 +948,7 @@ static void move_selection(int delta){
 }
 static void open_view(void){if(hi<=lo)return;screen=VIEW;view=1;reveal_caption();flow_snap();reset_view();}
 static void back(void){
+ last_tap=0;
  if(scanning){stopping=1;return;}
  if(screen==DETAILS||screen==OPTIONS){screen=VIEW;next_slide=now_ms()+slide_delay();return;}
  if(screen==SETTINGS){screen=MENU;return;}
@@ -960,7 +979,7 @@ static void input(const char *m){
   return;
  }
  if(sscanf(m,"t %c %d %d",&kind,&x,&y)!=3||x<0||x>=W||y<0||y>=H)return;
- if(kind=='d'){touch_x=glass_hit(x,y)?x:-1;touch_y=y;}
+ if(kind=='d'){touch_x=glass_hit(x,y)?x:-1;touch_y=y;touch_at=now_ms();}
  else if(kind=='u'&&touch_x>=0){
   int dx=x-touch_x,dy=y-touch_y;
   if(scanning){touch_x=-1;return;}
@@ -972,9 +991,16 @@ static void input(const char *m){
    if(abs(dy)>45)move_selection(dy<0?3:-3);
    else if(abs(dx)<20&&abs(dy)<20&&y>=42){int i=(y-42)/42;if(screen==MENU&&i<6&&menu_top+i<7){menu_choice=menu_top+i;choose();}else if(screen==ALBUMS&&album_top+i<album_count&&i<6){album_choice=album_top+i;choose();}}
   }else if(view){
-   if(zoom&&(abs(dx)>15||abs(dy)>15)){pan_x+=dx;pan_y+=dy;}
+   if(zoom&&(abs(dx)>15||abs(dy)>15)){pan_x+=dx;pan_y+=dy;last_tap=0;}
    else if(abs(dx)>40&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
-   else if(abs(dy)<20&&abs(dx)<20){if(y<65)change_zoom();else if(info){info=0;caption_until=0;}else reveal_caption();}
+   else if(dy>65&&dy>abs(dx)){back();}
+   else if(abs(dy)<20&&abs(dx)<20){
+    long long now=now_ms();
+    if(now-touch_at>=600){screen=OPTIONS;option_choice=option_top=0;cancel_job();animation_stop();last_tap=0;}
+    else if(last_tap&&now-last_tap<=350&&abs(x-tap_x)<32&&abs(y-tap_y)<32){
+     change_zoom();last_tap=0;reveal_caption();
+    }else {last_tap=now;tap_x=x;tap_y=y;if(info){info=0;caption_until=0;}else reveal_caption();}
+   }else last_tap=0;
   }else if(abs(dx)<20&&abs(dy)<20&&y>=274&&hi>lo){switch_layout();}
   else if(saved.layout){
    if(abs(dx)>35&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
@@ -992,7 +1018,7 @@ static int update_decode(void){
  if(job.pid){
   int i=job.index,w=job.w;uint64_t key=job.key;uint8_t *dst=w==W?shot:w==W*2?zoomshot:thumbs[i-first];
   int done=finish_job(dst);if(!done)return 0;
-  if(w==W){view_state=(signed char)done;next_slide=now_ms()+slide_delay();if(done==1){remember(at(i)->id);reveal_caption();}}
+  if(w==W){preview_ready=0;view_state=(signed char)done;next_slide=now_ms()+slide_delay();if(done==1){remember(at(i)->id);reveal_caption();}}
   else if(w==W*2)zoom_ready=done;
   else {tile_state[i-first]=(signed char)done;if(done==1&&key==photo_key(at(i)->path))cache_write(key,dst);}
   return 1;

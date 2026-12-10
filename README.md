@@ -29,3 +29,6 @@ For the current beta, see [GitHub Releases](https://github.com/lampsonlnguyen/q2
 
 ## Native Q2 menus
 Photos now uses the same Q2SPOT/1 native list protocol as Mixtape. The firmware draws the main menu, Albums and Settings, including native switches and choices; Grid/Cover Flow and image viewing use the C screen renderer. Requires Q2 Pod's `screen` capability. The app is manually installed in `.qphotos` and appears in Library → Apps on standard firmware. See [integration notes](docs/native-integration.md).
+
+### Viewer gestures
+Swipe left/right for neighboring photos, swipe down to return to the gallery (when not zoomed), tap to show/hide the transient photo caption, double-tap for 2× zoom, and hold Centre or long-touch the image for photo options. Grid and Cover Flow retain the built-in four-column geometry and existing preview cache; cached thumbnails appear immediately while a full image decodes. Hold Centre or tap the gallery footer to switch layout.
