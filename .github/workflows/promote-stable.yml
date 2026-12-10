@@ -30,7 +30,8 @@ jobs:
           git diff --exit-code "$VERIFIED_SHA" "$GITHUB_SHA" -- . ':!README.md' ':!docs/v0.1.0-notes.md' ':!.github/workflows/promote-stable.yml'
           mkdir -p dist
           gh release download v0.1.0-beta.14 --dir dist --pattern '*.zip' --pattern '*.sha256'
-          (cd dist && sha256sum -c q2-photos.zip.sha256 && sha256sum -c qphotos-testing.zip.sha256)
+          sha256sum -c dist/q2-photos.zip.sha256
+          sha256sum -c dist/qphotos-testing.zip.sha256
           unzip -t dist/q2-photos.zip
           unzip -t dist/qphotos-testing.zip
           python3 tests/package.py
