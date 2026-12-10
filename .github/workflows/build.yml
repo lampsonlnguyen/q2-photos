@@ -46,7 +46,7 @@ jobs:
           path: dist/q2-photos.zip
           if-no-files-found: error
   beta-release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.0-beta.3'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.0-beta.4'
     needs: [host, q2]
     runs-on: ubuntu-24.04
     permissions:
@@ -63,4 +63,4 @@ jobs:
         run: |
           unzip -t dist/q2-photos.zip
           sha256sum dist/q2-photos.zip > dist/q2-photos.zip.sha256
-          gh release create v0.1.0-beta.3 dist/q2-photos.zip dist/q2-photos.zip.sha256 --target "$GITHUB_SHA" --prerelease --title "Q2 Photos v0.1.0 Beta 3" --notes-file docs/beta3-notes.md
+          gh release create v0.1.0-beta.4 dist/q2-photos.zip dist/q2-photos.zip.sha256 --target "$GITHUB_SHA" --prerelease --title "Q2 Photos v0.1.0 Beta 4" --notes-file docs/beta4-notes.md
