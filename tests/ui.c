@@ -31,7 +31,7 @@ int main(void){
  FILE *cfg=fopen(state,"w");assert(cfg);fputs("[IPOD]\nTHEME=2\nACCENT=4\nLIGHT=1\nROUNDED=1\n[Q2POD]\nWHEELSENSITIVITY=100\n",cfg);fclose(cfg);
  Look l=read_look(state,NULL,NULL,12);assert(l.theme==MODERN&&l.light&&l.rounded&&l.pick==0x2a6ad8&&l.wheel_step==224);
  selected=1;memset(tile_state,1,sizeof tile_state);switch_layout();assert(saved.layout==1);
- render();move_selection(1);render();input("t d 187 150");input("t u 187 150");assert(screen==VIEW);
+ render();move_selection(1);assert(flow_active);flow_tick(flow_start+FLOW_MS);assert(!flow_active&&flow_pos==flow_target());render();input("t d 187 150");input("t u 187 150");assert(screen==VIEW);
  back();assert(screen==GRID&&saved.layout==1);back();assert(state_save());saved.layout=0;saved.nfav=0;saved.nrecent=0;state_load();assert(saved.nfav==1&&saved.nrecent==1&&saved.layout==1);
  /* A gallery spanning more than a single viewport retains the overlapping row. */
  saved.layout=0;screen=MENU;menu_choice=0;
@@ -40,7 +40,7 @@ int main(void){
  tile_state[4]=1;thumbs[4][0]=123;move_selection(1);
  assert(selected==12&&first==4&&tile_state[0]==1&&thumbs[0][0]==123);
  switch_layout();assert(saved.layout==1&&selected==12&&first==9);
- render();move_selection(1);render();switch_layout();assert(saved.layout==0&&first%4==0);
+ render();move_selection(1);assert(flow_active);int old=flow_pos;flow_tick(flow_start+FLOW_MS/2);assert(flow_pos>old&&flow_pos<flow_target());render();flow_tick(flow_start+FLOW_MS);assert(flow_hit(187,145)==selected);assert(flow_hit(187,265)==-1);render();switch_layout();assert(saved.layout==0&&first%4==0);
  input("t d 46 45");input("t u 46 45");assert(screen==VIEW);back();assert(screen==GRID);
  /* Legacy library state files load without losing favorites or recent history. */
  FILE *legacy=fopen(state,"wb");assert(legacy);assert(fwrite(&saved,1,offsetof(State,layout),legacy)==offsetof(State,layout));fclose(legacy);

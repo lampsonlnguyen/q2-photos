@@ -125,13 +125,15 @@ static void album_name(int i,char *out,size_t size){
 static int raw_size(const char *p,const char *fmt,unsigned *w,unsigned *h){
  char side[4096], extra;unsigned a=0,b=0;
  const char *s=strrchr(basename_of(p),'_');
- if(!s||sscanf(s+1,"%ux%u%c",&a,&b,&extra)!=3||extra!='.'){
-  int n=snprintf(side,sizeof side,"%s.size",p);if(n<0||(size_t)n>=sizeof side)return 0;
-  FILE *f=fopen(side,"r");if(!f)return 0;
-  int ok=fscanf(f,"%u %u",&a,&b)==2;fclose(f);if(!ok)return 0;
- }
  unsigned bytes=strstr(fmt,"565")?2:eq(fmt,"rgb24")?3:4;
  struct stat st;
+ if(!s||sscanf(s+1,"%ux%u%c",&a,&b,&extra)!=3||extra!='.'){
+  int n=snprintf(side,sizeof side,"%s.size",p);if(n<0||(size_t)n>=sizeof side)return 0;
+  FILE *f=fopen(side,"r");
+  if(f){int ok=fscanf(f,"%u %u",&a,&b)==2;fclose(f);if(!ok)return 0;}
+  else if(errno==ENOENT&&!stat(p,&st)&&st.st_size==(off_t)(375*320*bytes)){a=375;b=320;}
+  else return 0;
+ }
  if(!a||!b||a>8192||b>8192||(uint64_t)a*b>16000000||stat(p,&st)||st.st_size<0||
     (uint64_t)st.st_size!=(uint64_t)a*b*bytes)return 0;
  *w=a;*h=b;return 1;
@@ -550,32 +552,105 @@ static void grid_tile(int i,int x,int y){
  if(tile_state[slot]==1)image(thumbs[slot],TW,TH,x+4,y+4,PH_THUMB_W,PH_THUMB_H,1);
  if(id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(x+77,y+15);
 }
-static uint32_t shade(uint32_t c,unsigned percent){
- return ((((c>>16)&255)*percent/100)<<16)|((((c>>8)&255)*percent/100)<<8)|((c&255)*percent/100);
+/* Perspective projection adapted from the built-in Cover Flow's pose/project
+ * and column rendering conventions (patch/coverflow_render.c). Q8 travel;
+ * no float, texture copies, extra decoder, or per-frame heap allocations. */
+#define FLOW_ONE 256
+#define FLOW_MS 240
+static int flow_from,flow_pos;
+static long long flow_start;
+static int flow_active;
+static int flow_target(void){return selected*FLOW_ONE;}
+static void flow_snap(void){flow_from=flow_pos=flow_target();flow_active=0;}
+static int flow_tick(long long now){
+ if(!flow_active)return 0;
+ long long elapsed=now-flow_start;
+ if(elapsed>=FLOW_MS){flow_snap();return 1;}
+ if(elapsed<0)elapsed=0;
+ int t=(int)(elapsed*FLOW_ONE/FLOW_MS);
+ int eased=t*t*(3*FLOW_ONE-2*t)/(FLOW_ONE*FLOW_ONE);
+ flow_pos=flow_from+(flow_target()-flow_from)*eased/FLOW_ONE;
+ return 1;
 }
-/* Seven-cover perspective shelf, painted far to near with integer math.
- * References coverflow_render.c; independent of private widget/3D ABI.
- * Existing thumbnail buffers only; no new full-sized image allocations. */
+static void flow_move(int previous){
+ int diff=selected-previous;
+ if(!saved.layout||abs(diff)!=1){flow_snap();return;}
+ if(flow_active)flow_tick(now_ms());else flow_pos=previous*FLOW_ONE;
+ if(abs(flow_target()-flow_pos)>2*FLOW_ONE){flow_snap();return;}
+ flow_from=flow_pos;flow_start=now_ms();flow_active=1;
+}
+typedef struct {int xc,zc,c,s,bright,side;} FlowPose;
+/* Sine/cosine at 0..60 degrees in 16 steps; Q12. */
+static const short flow_cos[]={4096,4087,4061,4017,3956,3879,3784,3674,3547,3406,3250,3080,2896,2701,2494,2276,2048};
+static const short flow_sin[]={0,268,535,799,1060,1317,1567,1811,2048,2276,2494,2701,2896,3080,3250,3406,3547};
+static FlowPose flow_pose(int distance){
+ int t=abs(distance),a=t<FLOW_ONE?t:FLOW_ONE,k=a/16,f=a%16;
+ int c=flow_cos[k],sn=flow_sin[k];
+ if(k<16){c+=(flow_cos[k+1]-c)*f/16;sn+=(flow_sin[k+1]-sn)*f/16;}
+ int xc=t<FLOW_ONE?(166*t-42*t*t/FLOW_ONE)/FLOW_ONE:124+42*(t-FLOW_ONE)/FLOW_ONE;
+ int zc=t<FLOW_ONE?80*t/FLOW_ONE:80+25*(t-FLOW_ONE)/FLOW_ONE;
+ int bright=100-18*t/FLOW_ONE;if(bright<37)bright=37;
+ return (FlowPose){xc,zc,c,sn,bright,distance<0?-1:1};
+}
+/* Project one texture column through a rotating plane, using an eye at z=300.
+ * Both hit testing and drawing use these spans, not arbitrary touch regions. */
+static int flow_project(const FlowPose *p,int u,int *h){
+ int den=300+p->zc-u*p->s/4096;if(den<100)den=100;
+ *h=150*300/den;
+ return W/2+p->side*(p->xc+u*p->c/4096)*300/den;
+}
+static int flow_top(int h){return 145-h/2;}
+static uint32_t flow_pixel(int slot,int x,int y){
+ if(tile_state[slot]!=1)return 0x333333;
+ const uint8_t *q=thumbs[slot]+3*((size_t)y*TW+x);return (uint32_t)q[0]<<16|(uint32_t)q[1]<<8|q[2];
+}
 static void flow_cover(int i,int distance){
  if(i<first||i>=hi||i>=first+SLOTS)return;
- int d=abs(distance),side=distance<0?-1:1,slot=i-first;
- int w=d?58-d*5:172,h=d?154-d*19:150;
- int center=187+(d?side*(102+(d-1)*35):0),x0=center-w/2;
- for(int x=0;x<w;x++){
-  int taper=d?(side>0?x:w-1-x)*25/w:0,hh=h-taper,y0=143-hh/2;
-  for(int y=0;y<hh;y++){
-   uint32_t c=0x333333;
-   if(tile_state[slot]==1){const uint8_t *p=thumbs[slot]+3*((size_t)(y*TH/hh)*TW+x*TW/w);c=(uint32_t)p[0]<<16|(uint32_t)p[1]<<8|p[2];}
-   if(d)c=shade(c,100-d*11);
-   pixel(x0+x,y0+y,c);
-   if(y%3==0){int ry=143+h/2+4+(hh-1-y)/3;if(ry<250)pixel(x0+x,ry,shade(c,(unsigned)y*32/hh));}
+ FlowPose p=flow_pose(distance);int slot=i-first;
+ for(int tx=0;tx<TW;tx++){
+  int u0=-86+172*tx/TW,u1=-86+172*(tx+1)/TW,h,h1;
+  int x0=flow_project(&p,u0,&h),x1=flow_project(&p,u1,&h1);
+  if(x1<x0){int z=x0;x0=x1;x1=z;}
+  if(x1==x0)continue;
+  if(x0<0)x0=0;if(x1>W)x1=W;
+  int top=flow_top(h),bottom=top+h,reflect=h/3;
+  int sx=p.side>0?tx:TW-1-tx;
+  for(int x=x0;x<x1;x++){
+   for(int y=0;y<h;y++){
+    uint32_t c=flow_pixel(slot,sx,y*TH/h);
+    pixel(x,top+y,mix_color(bg,c,p.bright,100));
+   }
+   for(int y=0;y<reflect&&bottom+y<270;y++){
+    uint32_t c=flow_pixel(slot,sx,TH-1-y*TH/h);
+    unsigned alpha=(unsigned)p.bright*32*(reflect-y)/(reflect*100);
+    pixel(x,bottom+y,mix_color(bg,c,alpha,100));
+   }
   }
  }
- if(!d&&id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(center+w/2-12,143-h/2+12);
+ if(!distance&&id_find(saved.fav,saved.nfav,at(i)->id)>=0)heart_badge(W/2+73,82);
+}
+static int flow_indices(int *indices,int pos){
+ int n=0;
+ for(int i=first;i<hi&&i<first+SLOTS;i++){
+  if(abs(i*FLOW_ONE-pos)>3*FLOW_ONE+128)continue;
+  int k=n;while(k&&abs(indices[k-1]*FLOW_ONE-pos)<abs(i*FLOW_ONE-pos)){indices[k]=indices[k-1];k--;}
+  indices[k]=i;n++;
+ }return n;
 }
 static void flow_gallery(void){
- for(int d=3;d>=1;d--){flow_cover(selected-d,-d);flow_cover(selected+d,d);}
- flow_cover(selected,0);
+ int idx[SLOTS];int pos=flow_active?flow_pos:flow_target(),n=flow_indices(idx,pos);
+ for(int j=0;j<n;j++)flow_cover(idx[j],idx[j]*FLOW_ONE-pos);
+}
+static int flow_hit(int x,int y){
+ int idx[SLOTS];int pos=flow_active?flow_pos:flow_target(),n=flow_indices(idx,pos);
+ for(int j=n-1;j>=0;j--){
+  FlowPose p=flow_pose(idx[j]*FLOW_ONE-pos);
+  for(int tx=0;tx<TW;tx++){
+   int h,h1,x0=flow_project(&p,-86+172*tx/TW,&h),x1=flow_project(&p,-86+172*(tx+1)/TW,&h1);
+   if(x0>x1){int z=x0;x0=x1;x1=z;}
+   if(x>=x0&&x<x1&&y>=flow_top(h)&&y<flow_top(h)+h)return idx[j];
+  }
+ }return -1;
 }
 static void render(void){
  char text[160];rect(0,0,W,H,screen==VIEW?0:bg);
@@ -659,9 +734,9 @@ static void sync_grid(void){
  else {for(int i=SLOTS-1;i>=0;i--){int j=p+i-old;if(j>=0&&j<SLOTS){memmove(thumbs[i],thumbs[j],sizeof thumbs[i]);tile_state[i]=states[j];}}}
  first=p;
 }
-static void switch_layout(void){saved.layout=!saved.layout;sync_grid();save_due=now_ms()+1500;}
+static void switch_layout(void){saved.layout=!saved.layout;flow_snap();sync_grid();save_due=now_ms()+1500;}
 static void enter_grid(int a,int b,int album,int mode){
- cancel_job();lo=0;hi=build_order(a,b,mode);selected=first=0;from_album=album;screen=GRID;view=0;
+ cancel_job();lo=0;hi=build_order(a,b,mode);selected=first=0;from_album=album;screen=GRID;view=0;flow_snap();
  memset(tile_state,0,sizeof tile_state);
 }
 static void open_view(void);
@@ -714,17 +789,17 @@ static void move_selection(int delta){
  if(hi<=lo)return;
  int next=lo+wrap(selected-lo+delta,hi-lo);
  if(next==selected)return;
- selected=next;
+ int previous=selected;selected=next;
  if(view){reset_view();return;}
- sync_grid();
+ flow_move(previous);sync_grid();
 }
-static void open_view(void){if(hi<=lo)return;screen=VIEW;view=1;info=1;reset_view();}
+static void open_view(void){if(hi<=lo)return;screen=VIEW;view=1;info=1;flow_snap();reset_view();}
 static void back(void){
  if(scanning){stopping=1;return;}
  if(screen==DETAILS||screen==OPTIONS){screen=VIEW;next_slide=now_ms()+slide_delay();return;}
  if(screen==SETTINGS){screen=MENU;return;}
- if(view){cancel_job();animation_stop();screen=GRID;view=slideshow=zoom=zoom_ready=0;free(zoomshot);zoomshot=NULL;sync_grid();}
- else if(screen==GRID){cancel_job();screen=from_album?ALBUMS:MENU;}
+ if(view){cancel_job();animation_stop();screen=GRID;view=slideshow=zoom=zoom_ready=0;free(zoomshot);zoomshot=NULL;flow_snap();sync_grid();}
+ else if(screen==GRID){cancel_job();flow_snap();screen=from_album?ALBUMS:MENU;}
  else if(screen==ALBUMS)screen=MENU;
  else stopping=1;
 }
@@ -766,7 +841,7 @@ static void input(const char *m){
   }else if(saved.layout){
    if(abs(dx)>35&&abs(dx)>abs(dy))move_selection(dx<0?1:-1);
    else if(abs(dx)<20&&abs(dy)<20&&y>=grid_top()&&y<274&&hi>lo){
-    if(x<102)move_selection(-1);else if(x>272)move_selection(1);else open_view();
+    int hit=flow_hit(x,y);if(hit==selected)open_view();else if(hit>=lo&&hit<hi)move_selection(hit-selected);
    }
   }else if(abs(dy)>45)move_selection(dy<0?COLS:-COLS);
   else if(abs(dx)<20&&abs(dy)<20&&y>=grid_top()&&y<grid_top()+ROWS*PH_TILE_H&&x>=PH_GRID_X&&x<PH_GRID_X+COLS*PH_TILE_W){
@@ -886,12 +961,13 @@ int main(int argc,char **argv){
   if(screen==VIEW&&slideshow&&view_state&&now_ms()>=next_slide){
    int delta=saved.shuffle&&hi-lo>1?1+rand()%(hi-lo-1):1;move_selection(delta);next_slide=now_ms()+slide_delay();dirty=1;
   }
+  if(screen==GRID&&saved.layout&&flow_active&&flow_tick(now_ms()))dirty=1;
   if(dirty){render();dirty=0;}
   int pending=job.pid>0||scanning||anim.fd>=0;
   if(screen==GRID&&!pending)for(int i=0;i<SLOTS&&first+i<hi;i++)if(!tile_state[i])pending=1;
   if(screen==VIEW&&(!view_state||(zoom&&zoomshot&&!zoom_ready&&view_state==1)))pending=1;
   struct pollfd p={input_fd,POLLIN,0};
-  int r=poll(&p,1,scanning?1:anim.fd>=0?20:pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000);
+  int r=poll(&p,1,scanning?1:screen==GRID&&saved.layout&&flow_active?33:anim.fd>=0?20:pending?60:screen==VIEW&&(slideshow||(view_state==1&&!zoom&&!anim_disabled&&!anim_finished))?100:save_due?200:screen==VIEW?-1:30000);
   if(r>0&&(p.revents&POLLIN)){
    char msg[80];ssize_t n=recv(input_fd,msg,sizeof msg-1,0);if(n>0){msg[n]=0;input(msg);dirty=1;}
   }else if(r<0&&errno!=EINTR)break;
