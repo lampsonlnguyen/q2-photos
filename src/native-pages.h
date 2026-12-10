@@ -68,10 +68,11 @@ static void native_open_collection(void){
  if(native_mode==4&&hi){open_view();slideshow=1;}
 }
 static const char *native_root="/mnt/mmc";
+static int native_indexed;
 static void native_scan(void){
  scan_close();for(int i=0;i<count;i++)free(photos[i].path);
  free(photos);free(albums);photos=NULL;albums=NULL;count=capacity=album_count=truncated=0;path_bytes=0;
- scan_begin(native_root);
+ native_indexed=1;scan_begin(native_root);
 }
 static void native_scan_done(void){if(count)qsort(photos,count,sizeof *photos,compare);make_albums();}
 static int native_int(const char *s,int max){if(!s||!*s)return -1;char *end;long n=strtol(s,&end,10);return !*end&&n>=0&&n<=max?(int)n:-1;}
@@ -109,6 +110,7 @@ static void native_handle(NativeReply *r,char **a,int n){
   native_row(r,"screen","slideshow","Slideshow","","");
   native_row(r,"list","settings","Settings","","");
  }else if(!strcmp(op,"albums")){
+  if(!native_indexed){native_scan();if(!scanning)native_scan_done();}
   if(scanning){r->msg="refresh";native_row(r,"info","","Scanning Photos","Please wait","");return;}
   int start=*arg?native_int(arg,album_count):0;
   if(start<0){r->status="bad";return;}
@@ -148,9 +150,12 @@ static void native_one(int fd){
  size_t n=0;while(n<NATIVE_REQ){ssize_t k=read(fd,req+n,NATIVE_REQ-n);if(k<=0)break;n+=(size_t)k;if(n>=9&&memchr(req+9,'\n',n-9))break;}
  req[n]=0;memset(&r,0,sizeof r);r.status="bad";r.msg="";
  char *a[8],*p=NULL;int k=0;
- if(n>=9&&!memcmp(req,"Q2SPOT/1\n",9)){p=req+9;p[strcspn(p,"\n")]=0;while(p&&k<8)a[k++]=strsep(&p,"\t");if(p)k=0;}
- for(int i=0;i<k;i++)if(!native_unescape(a[i])){k=0;break;}
- const char *id="0";if(k>=2&&strlen(a[0])<=10&&*a[0]&&strspn(a[0],"0123456789")==strlen(a[0])){id=a[0];native_handle(&r,a,k);}
+ if(n>=9&&memchr(req+9,'\n',n-9)&&!memcmp(req,"Q2SPOT/1\n",9)){p=req+9;p[strcspn(p,"\n")]=0;while(p&&k<8)a[k++]=strsep(&p,"\t");if(p)k=0;}
+ const char *id="0";
+ if(k>=2&&strlen(a[0])<=10&&*a[0]&&strspn(a[0],"0123456789")==strlen(a[0])){
+  id=a[0];for(int i=1;i<k;i++)if(!native_unescape(a[i])){k=0;break;}
+  if(k>=2)native_handle(&r,a,k);
+ }
  char head[512],msg[364];if(native_escape(msg,sizeof msg,r.msg,120)<0)msg[0]=0;
  int h=snprintf(head,sizeof head,"Q2SPOT/1\n%s\t%s\t%s\t%s\n",id,r.status,msg,r.cursor);
  if(h>0&&native_write(fd,head,(size_t)h))native_write(fd,r.body,r.used);
@@ -170,7 +175,7 @@ static int native_serve(void){
   close(fd);if(unlink(sock))return 1;fd=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);if(fd<0)return 1;
  }
  if(bind(fd,(struct sockaddr*)&addr,sizeof addr)||listen(fd,4)){close(fd);return 1;}
- native_scan();if(!scanning)native_scan_done();long long last=now_ms();
+ long long last=now_ms();
  while(!stopping){
   if(scanning){scan_slice();if(!scanning)native_scan_done();}
   struct pollfd p={fd,POLLIN,0};int r=poll(&p,1,scanning?1:1000);

@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory() as d:
         assert request("shuffle")[0][1]=="ok"
         assert request("settings")[1][2][3]=="on"
         assert request("set","%ZZ")[0][1]=="bad"
+        assert request("set","speed%00:0")[0][1]=="bad"
         assert request("stop")[0][1]=="ok";assert proc.wait(timeout=5)==0
         proc=subprocess.Popen([app,"--browse"],env=env)
         for _ in range(100):
