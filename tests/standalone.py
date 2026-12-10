@@ -4,7 +4,7 @@ from PIL import Image
 root=pathlib.Path.cwd()
 binary=(root/os.environ["Q2_STANDALONE_BINARY"]).resolve()
 sysroot=pathlib.Path(os.environ.get("Q2_SYSROOT",str(pathlib.Path.home()/".cache/q2/sysroot")))
-qemu=["qemu-mipsel","-L",str(sysroot)]
+qemu=["qemu-mipsel","-cpu","P5600","-L",str(sysroot)]
 with tempfile.TemporaryDirectory() as tmp:
     card=pathlib.Path(tmp)/"card";album=card/"Photos";album.mkdir(parents=True)
     (card/".qphotos").mkdir()
