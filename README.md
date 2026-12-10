@@ -4,7 +4,7 @@ Experimental native C gallery for Shanling Q2 Pod. No Go, Java, SDL, or bundled 
 
 ## Installation
 
-Host build tools: clang, lld, cmake, git, MIPS cross C++ headers/compiler, Python 3 with Pillow, DejaVu Sans, zip. Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The app folder is .qphotos (not .photos, which belongs to firmware caching). Install the beta manually: the repository's q2-photos name maps to the firmware-reserved photos App Store ID. Never rename .qphotos to .photos. Open Photos in the Library. This is a development build until hardware validation.
+Host build tools: clang, lld, cmake, git, MIPS cross C++ headers/compiler, Python 3 with Pillow, DejaVu Sans, zip. Build using a verified Q2 MIPS NaN2008 sysroot with `make SYSROOT=/path/to/sysroot`. Unzip dist/q2-photos.zip at the SD-card root. The package uses the canonical card ID photos: .photos/q2-photos. Install on firmware that supports the replacement Photos card app. Firmware that still has built-in Photos skips the ID photos, so this package cannot launch there. Open Photos in the Library on compatible firmware. This is a development build until hardware validation.
 
 ## Initial features
 
@@ -28,10 +28,13 @@ Grid uses the built-in Photos geometry. Hold Centre to switch to Cover Flow, whi
 For the current beta, see [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases). The build workflow also publishes a `photos-renderer-screenshots` artifact for visual comparison of the C renderer.
 
 ## Native Q2 menus
-Photos now uses the same Q2SPOT/1 native list protocol as Mixtape. The firmware draws the main menu, Albums and Settings, including native switches and choices; Grid/Cover Flow and image viewing use the C screen renderer. Requires Q2 Pod's `screen` capability. The app is manually installed in `.qphotos` and appears in Library → Apps on standard firmware. See [integration notes](docs/native-integration.md).
+Photos now uses the same Q2SPOT/1 native list protocol as Mixtape. The firmware draws the main menu, Albums and Settings, including native switches and choices; Grid/Cover Flow and image viewing use the C screen renderer. Requires Q2 Pod's `screen` capability. The package installs `.photos/q2-photos` and uses the canonical photos card ID. Its visibility is controlled by the compatible firmware. See [integration notes](docs/native-integration.md).
 
 ### Viewer gestures
 Swipe left/right for neighboring photos, swipe down to return to the gallery (when not zoomed), tap to show/hide the transient photo caption, double-tap for 2× zoom, and hold Centre or long-touch the image for photo options. Grid and Cover Flow retain the built-in four-column geometry and existing preview cache; cached thumbnails appear immediately while a full image decodes. Hold Centre or tap the gallery footer to switch layout.
 
 ### Finding GIFs
 Open Photos → GIFs to browse only `.gif` files (case-insensitive). GIF thumbnails are labeled in the grid and the centered Cover Flow image. All Photos continues to include GIFs and other supported images. Put personal GIFs in a visible folder such as `Photos/GIFs` on the SD card; hidden system/app directories (including `.photos` and `.qphotos`) are intentionally excluded. The app's `--list-gifs /mnt/mmc` command lists detected GIF paths for troubleshooting. The stock built-in Photos browser is separate and does not support GIFs.
+
+### Upgrade from beta 1–6
+The earlier `.qphotos` package used a provisional ID. Back up that folder before upgrading. On compatible firmware, optionally copy its `library-v1.bin` to `.photos/library-v1.bin` **only if no new state file exists**; thumbnails will rebuild. Do not delete existing stock `.photos` contents. Remove the old `.qphotos` application only after confirming the replacement works. Firmware integration is handled by DiamondBond, not this repository.

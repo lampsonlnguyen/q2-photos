@@ -2,7 +2,7 @@
 
 Mixtape (DiamondBond/q2-mixtape at 72f24506042740dd0ddc14ee46478bba3943109d) does not imitate firmware list graphics: its C service supplies Q2SPOT/1 rows and Q2 Pod draws them. Photos now follows that model. Native menu, albums, settings and choices use actual firmware widgets, theme assets, bar, font settings and navigation. Screen rows invoke the existing bounded C gallery via Q2_URI/Q2_CONTEXT; Return from gallery ends that screen and returns to the native list. No Go. No private firmware widget calls from the card process.
 
-On standard Q2 Pod with the screen capability, Photos appears in Library → Apps. The fork integration can route Library's existing Photos row to this service and hide its duplicate Apps entry, while keeping the old route as a fallback when the new app isn't installed. Do not reuse .photos: it is a reserved cache. .qphotos remains the app ID. The App Store repo-name mapping is separate.
+The canonical repository and executable are q2-photos, the hidden card folder is .photos, and the firmware card ID is photos. The browse and input sockets are /tmp/q2-photos.browse.sock and /tmp/q2-photos.input.sock. Firmware that still includes built-in Photos skips the ID photos. DiamondBond owns the firmware integration; this repository only supplies the card app. Earlier beta releases used .qphotos; those packages are historical.
 
 The image grid, Cover Flow, full-screen viewer and its in-viewer options still render in C to the framebuffer, with the theme compatibility layer; these are not actual native AWTK widgets. The native settings pages avoid duplicating that renderer for lists. Physical hardware testing is needed for screen handoff and visual fidelity.
 
