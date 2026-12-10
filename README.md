@@ -24,3 +24,5 @@ RGB565/RG565 (little-endian), RGB565BE, RGB8888/RGBX8888 (RGBX byte order), RGBA
 
 ### Gallery appearance
 Grid uses the built-in Photos geometry. Hold Centre to switch to Cover Flow, which has animated perspective transitions and direct cover touch targets. Exact-size 375×320 raw wallpapers (such as Toolbox exports) can open without a dimension suffix; other raw images require dimensions.
+
+For the current beta, see [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases). The build workflow also publishes a `photos-renderer-screenshots` artifact for visual comparison of the C renderer.
