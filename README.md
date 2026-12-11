@@ -33,7 +33,7 @@ Grid uses the built-in Photos geometry. Hold Centre to switch to Cover Flow, whi
 
 For the current release, see [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases). The build workflow also publishes a `photos-renderer-screenshots` artifact for visual comparison of the C renderer.
 
-## Native Q2 menus
+## Native Q2 menus and album Cover Flow
 Photos now uses the same Q2SPOT/1 native list protocol as Mixtape. The firmware draws the main menu, Albums and Settings, including native switches and choices; Grid/Cover Flow and image viewing use the C screen renderer. Requires Q2 Pod's `screen` capability. The package installs `.photos/q2-photos` and uses the canonical photos card ID. Its visibility is controlled by the compatible firmware. See [integration notes](docs/native-integration.md).
 
 ### Viewer gestures
@@ -48,7 +48,7 @@ The earlier `.qphotos` package used a provisional ID and is no longer built or d
 In Albums or photo Cover Flow, raw wheel travel follows a spring-damped fractional position with acceleration and a curved fast-moving shelf. In the full-screen viewer, rotate the clickwheel forward/backward to browse the next/previous image without returning to the gallery. Adjacent images slide horizontally using the existing preview cache and an on-demand old-frame buffer.
 
 ### Lightweight browsing (Beta 10)
-Continue Viewing appears once a photo has successfully loaded; it opens the last available recent image in its original album. Completed album collages share the existing 512-slot thumbnail cache and are invalidated by source metadata changes. No extra full-size image buffers or disk cache are introduced. The scanner skips known non-image regular files before stat, and the native menu service drops its legacy album index when leaving that request. The release pipeline enforces a 300,000-byte main binary ceiling. Device RSS and decoder peaks still need physical measurement.
+Continue Viewing appears once a photo has successfully loaded; it opens the last available recent image in its original album. Completed album collages share the existing 512-slot thumbnail cache and are invalidated by source metadata changes. No extra full-size image buffers or disk cache are introduced. The scanner skips known non-image regular files before stat, and the native menu service drops its album index when leaving that request. The release pipeline enforces a 300,000-byte main binary ceiling. Device RSS and decoder peaks still need physical measurement.
 
 ### HEIC troubleshooting (Beta 12)
 The gallery tries the installed helper directly, then stages a private executable in `/tmp` if SD execution fails. The temporary helper is removed on completion, cancellation or timeout. HEIC has a 60-second deadline without increasing the 96 MiB decoder address-space limit. Large images prefer their primary-associated embedded preview when suitable. The viewer reports decoder errors. If a particular iPhone HEIC still fails, provide the original file and the displayed error for reproduction. No firmware changes.
@@ -58,3 +58,7 @@ Retains libheif + libde265 only. Wide tiled panoramas are accepted up to 16,384 
 
 ### HEIC input reliability (Beta 14)
 HEIC is read through a bounded seekable C stdio reader, not the C++ filename reader. The original bytes are inspected if a HEIF decode fails, with a short header/size diagnostic. Recognized JPEG, PNG, GIF, WebP, BMP, TIFF or QOI data saved with a `.heic` extension is routed to its still-image decoder. `--identify <file>` reports the actual recognized container/signature. No additional file-sized allocation or decoder dependency. Invalid or truncated HEIF is not fabricated or repaired. Beta 13 real camera report decoded 5 of 6 fixtures; one large image exceeded the libheif memory guard, which remains in effect.
+
+## Firmware-native album shelf
+
+Requires Q2 Pod with the `covers` Q2SPOT/1 capability ([upstream change #743](https://github.com/DiamondBond/q2-pod/commit/2b7cd0ee4c74ee47b36ed63a3e719ddf49f00465)). Albums is a native list returning `covers`, not an app-rendered screen. Each row opens the existing photo gallery for its folder, using its stable folder ID. Album mosaics are exported as atomic 88×76 JPEGs under `/tmp/q2-photos.art/`, with firmware-defined FNV-1a names. A window holds up to 48 albums plus navigation rows; preparation uses a single worker and the existing thumbnail cache, with a 30-second budget and firmware placeholders for unavailable covers. The photo gallery, photo-level Cover Flow, full-screen viewer and settings remain unchanged. There is no older-firmware album-screen fallback in the card-app menu.

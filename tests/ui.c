@@ -96,14 +96,14 @@ int main(void){
  /* Build a shelf with 1, 2, 3, 4+ photos and check real collage pixels. */
  for(int k=0;k<4;k++)for(int j=0;j<k+1;j++){char path[80];snprintf(path,sizeof path,"/shelf/%d/%d.jpg",k,j);assert(append(path,&st));}
  qsort(photos,count,sizeof *photos,compare);make_albums();
- assert(native_entry("albums","")==1);native_open_collection();assert(screen==ALBUMS&&hi==album_count);
+ assert(native_entry("albums","")==-1);native_mode=0;enter_albums(0);assert(screen==ALBUMS&&hi==album_count);
  int four=-1;for(int i=0;i<album_count;i++)if(collage_parts(i)==4){four=i;}
  assert(four>=0);move_selection(four-selected);flow_snap();int slot=selected-first;
  for(int k=0;k<4;k++){memset(shot,40+k*50,TW*TH*3);collage_put(slot,k,4,shot);}
  assert(collage_done[slot]==15&&thumbs[slot][3*(5*TW+5)]==40&&thumbs[slot][3*(5*TW+TW-5)]==90);
  assert(thumbs[slot][3*((TH-5)*TW+5)]==140&&thumbs[slot][3*((TH-5)*TW+TW-5)]==190);
  render();int before=selected;choose();assert(screen==GRID&&hi>=4);back();assert(screen==ALBUMS&&selected==before);
- back();assert(stopping);stopping=0;native_mode=0;
+ back();assert(screen==MENU);stopping=0;native_mode=0;
  /* Resume the last successfully viewed image in its original folder. */
  saved.nrecent=0;remember(photos[albums[0].start].id);
  assert(native_entry("resume","")==1);native_open_collection();
