@@ -50,7 +50,6 @@ static int native_entry(const char *uri,const char *ctx){
  else if(!strcmp(uri,"recent"))native_mode=3;
  else if(!strcmp(uri,"slideshow"))native_mode=4;
  else if(!strcmp(uri,"gifs"))native_mode=6;
- else if(!strcmp(uri,"albums"))native_mode=7;
  else if(!strcmp(uri,"resume"))native_mode=8;
  else if(!strcmp(uri,"album")&&ctx&&strlen(ctx)==16){
   for(int i=0;i<16;i++)if(native_hex(ctx[i])<0)return -1;
@@ -61,7 +60,6 @@ static int native_entry(const char *uri,const char *ctx){
 static void native_open_collection(void){
  if(!native_mode)return;
  if(native_mode==8){resume_view();return;}
- if(native_mode==7){enter_albums(0);return;}
  if(native_mode==5){
   for(int i=0;i<album_count;i++){
    char id[17];snprintf(id,sizeof id,"%016llx",(unsigned long long)album_id(i));
@@ -178,9 +176,9 @@ static void art_pump(void){
  }
  int n=collage_parts(art_index);
  if(job.pid){
-  int k=finish_job(shot);if(!k)return;
+  uint64_t key=job.key;int k=finish_job(shot);if(!k)return;
   const char *path=photos[albums[art_index].start+art_part].path;
-  if(k==1){cache_write(photo_key(path),shot);art_good++;}
+  if(k==1&&key&&key==photo_key(path)){cache_write(key,shot);art_good++;}else k=-1;
   collage_put(0,art_part++,n,k==1?shot:NULL);
   return;
  }
