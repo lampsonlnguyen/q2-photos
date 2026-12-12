@@ -2,6 +2,14 @@
 
 Lightweight native C gallery for Shanling Q2 Pod. No Go, Java, SDL, or bundled FFmpeg. The main app uses the firmware's existing /usr/bin/ffmpeg, one isolated decoding child at a time.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/gallery.png" width="375" alt="Q2 Photos gallery in Classic dark theme">
+</p>
+
+*Actual native C renderer capture at 375 × 320, using sample thumbnails from the host renderer test.*
+
 ## Installation
 
 **Current release: v0.1.1.** Download from [GitHub Releases](https://github.com/lampsonlnguyen/q2-photos/releases/tag/v0.1.1).
