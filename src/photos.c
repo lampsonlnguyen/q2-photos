@@ -35,10 +35,11 @@ enum { W=375,H=320,TW=88,TH=76,COLS=4,ROWS=3,SLOTS=12,MAX_FILES=20000,MAX_PATH_B
 #include "flow-thumb.h"
 /* Canonical first-party Photos card ID and runtime paths. */
 #define PHOTO_APP "q2-photos"
-#define PHOTO_DIR "/mnt/mmc/.photos"
+#define Q2_APP_ID "photos"
+#include "q2_app_dir.h"   /* .photos, or .q2/apps/photos on Q2 Pod 2.x */
 #define SOCKET_PATH "/tmp/" PHOTO_APP ".input.sock"
-#define HEIF_HELPER PHOTO_DIR "/heif-first"
-#define WEBP_HELPER PHOTO_DIR "/webp-decode"
+#define HEIF_HELPER q2_app_path("heif-first")
+#define WEBP_HELPER q2_app_path("webp-decode")
 static const char *webp_helper(void){
 #ifdef HOST
  const char *p=getenv("QPHOTOS_WEBP_HELPER");if(p)return p;
@@ -208,7 +209,12 @@ end:
  * A partial write cannot publish a valid record; pixel CRC is checked. */
 enum { CACHE_SLOTS=512, CACHE_PIXELS=TW*TH*3, CACHE_HEADER=32 };
 static FILE *cache;
-static const char *state_path=PHOTO_DIR "/library-v1.bin";
+static const char *state_path;   /* tests set it; else the app folder's library-v1.bin */
+static const char *state_file(void){
+ static char path[512];
+ if(!state_path){snprintf(path,sizeof path,"%s/library-v1.bin",q2_app_dir());state_path=path;}
+ return state_path;
+}
 static uint64_t hash_bytes(uint64_t h,const void *p,size_t n){
  const unsigned char *b=p;while(n--){h^=*b++;h*=UINT64_C(1099511628211);}return h;
 }
@@ -251,7 +257,7 @@ static State saved={.magic=0x51505331,.delay=5};
 static long long save_due;
 static int id_find(const uint64_t *ids,unsigned n,uint64_t id){for(unsigned i=0;i<n;i++)if(ids[i]==id)return (int)i;return -1;}
 static void state_load(void){
- FILE *f=fopen(state_path,"rb");State *tmp=malloc(sizeof *tmp);
+ FILE *f=fopen(state_file(),"rb");State *tmp=malloc(sizeof *tmp);
  size_t n=f&&tmp?fread(tmp,1,sizeof *tmp,f):0;
  if(n==offsetof(State,layout))tmp->layout=0;
  if(n==offsetof(State,layout)||n==offsetof(State,animation_speed)){tmp->reserved=0;tmp->animation_speed=0;}
@@ -259,12 +265,12 @@ static void state_load(void){
  if(f)fclose(f);free(tmp);
 }
 static int state_save(void){
- char tmp[4096];int n=snprintf(tmp,sizeof tmp,"%s.XXXXXX",state_path);if(n<0||n>=(int)sizeof tmp)return 0;
+ char tmp[4096];int n=snprintf(tmp,sizeof tmp,"%s.XXXXXX",state_file());if(n<0||n>=(int)sizeof tmp)return 0;
  int fd=mkstemp(tmp);if(fd<0)return 0;FILE *f=fdopen(fd,"wb");
  if(!f){close(fd);unlink(tmp);return 0;}
  int ok=fwrite(&saved,1,sizeof saved,f)==sizeof saved&&!fflush(f)&&!fsync(fd);
  if(fclose(f))ok=0;
- if(ok)ok=!rename(tmp,state_path);
+ if(ok)ok=!rename(tmp,state_file());
  if(!ok)unlink(tmp);else save_due=0;return ok;
 }
 static int toggle_fav(uint64_t id){
@@ -1448,7 +1454,7 @@ int main(int argc,char **argv){
  fbmem=presenter_begin(&display,&stride);
  rect(0,0,W,H,bg);status_header("Photos");label(12,130,"Scanning card...",fg,2);presenter_show(&display);
  state_load();scan_begin(root);if(!scanning)native_open_collection();
- cache_open(PHOTO_DIR "/thumbs-v2.bin");
+ cache_open(q2_app_path("thumbs-v2.bin"));
  if(cache)fcntl(fileno(cache),F_SETFD,FD_CLOEXEC);
  int dirty=1;long long status_at=now_ms()+30000;
  while(!stopping){

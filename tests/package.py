@@ -17,7 +17,9 @@ def check(path,folder,app):
         assert ('$dir/'+app).encode() in run
         binary=z.read(folder+"/"+app)
         paths=["/tmp/"+app+".input.sock","/tmp/"+app+".browse.sock"]
-        paths+=["/mnt/mmc/"+folder+"/"+name for name in ("heif-first","webp-decode","library-v1.bin","thumbs-v2.bin")]
+        assert "relocatable=1" in manifest
+        assert b"Q2_APP_DIR" in run and b"Q2_APP_DIR" in binary
+        paths+=["/mnt/mmc/"+folder]+[name for name in ("heif-first","webp-decode","library-v1.bin","thumbs-v2.bin")]
         for s in paths:assert s.encode() in binary,s
         other_folder=".qphotos"
         other_app="q2-qphotos"

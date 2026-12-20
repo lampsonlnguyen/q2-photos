@@ -3,7 +3,12 @@
 pid=/tmp/q2-photos
 if [ "$1" != --loop ]; then
     [ -f "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null && exit 0
-    dir=$(cd "$(dirname "$0")" && pwd)
+    # Q2 Pod sets Q2_APP_DIR (.<id> or .q2/apps/<id>); older firmware: from $0.
+    if [ -z "${Q2_APP_DIR:-}" ]; then
+        Q2_APP_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd) || exit 1
+    fi
+    export Q2_APP_DIR
+    dir=$Q2_APP_DIR
     cp -f "$dir/q2-photos" /tmp/q2-photos.bin && chmod 755 /tmp/q2-photos.bin || exit 1
     cp -f "$0" /tmp/q2-photos.run || exit 1
     cd /tmp

@@ -2,3 +2,4 @@ name=Photos
 row=library
 wifi=0
 stop=0
+relocatable=1

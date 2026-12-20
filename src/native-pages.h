@@ -156,7 +156,7 @@ static void art_begin(int start){
 #ifdef HOST
  cache_open(getenv("QPHOTOS_CACHE"));
 #else
- cache_open(PHOTO_DIR "/thumbs-v2.bin");
+ cache_open(q2_app_path("thumbs-v2.bin"));
 #endif
  if(cache)fcntl(fileno(cache),F_SETFD,FD_CLOEXEC);
  art_deadline=now_ms()+NATIVE_COVER_BUDGET;
